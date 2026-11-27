@@ -316,6 +316,10 @@ def create_advice(sid: str, body: AdviceIn, user: User = Depends(current_user), 
         P.err(409, "TERMS_NOT_SET", "Set the payment terms (retention, advance, GST, TDS) from the subcontract first")
     lines, n = [], 0
     taken = P.advised_sources(db, sid, "MEASUREMENT")
+    from app.services.assurance import payment_holds
+    holds = {}
+    for ncr in payment_holds(db, sid):                     # ADR-0011: open NCR holds payment for its BOQ item
+        holds.setdefault(ncr.boq_ref, []).append(ncr.ncr_number)
     for mid in dict.fromkeys(body.measurement_ids):
         m = get_or_404(db, Measurement, mid, "Measurement")
         if m.subcontract_id != sid:
@@ -325,6 +329,10 @@ def create_advice(sid: str, body: AdviceIn, user: User = Depends(current_user), 
         fresh = [l for l in m.lines if l.id not in taken]
         if not fresh:
             P.err(409, "ALREADY_ADVISED", f"{m.mb_number} is already on another payment advice")
+        held = sorted({f"{x} (BOQ {l.boq_ref})" for l in fresh for x in holds.get(l.boq_ref, [])})
+        if held:
+            P.err(409, "NCR_PAYMENT_HOLD", f"{m.mb_number} includes work held by open NCR(s): {', '.join(held)}; "
+                  "close the NCR or leave this measurement out")
         for l in fresh:
             n += 1
             lines.append(PaymentAdviceLine(line_no=n, source_type="MEASUREMENT", source_id=l.id, amount=l.amount,

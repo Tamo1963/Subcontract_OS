@@ -259,6 +259,9 @@ VIEWS.dashboard = async () => {
     <table><tr><th>User</th><th>Project roles</th><th></th></tr>${members.map(m => `<tr><td><b>${esc(m.username)}</b> <span class="small muted">${esc(m.full_name)}</span></td><td class="small">${esc(m.roles.join(", "))}${(m.directory_roles || []).map(r => ` <span class="pill info" title="From a directory group">${esc(r)} · directory</span>`).join("")}</td>
       <td>${isCoord ? `<button class="danger" data-rm="${esc(m.username)}">Remove</button>` : ""}</td></tr>`).join("")}</table>
     ${isCoord ? `<div class="row" style="margin-top:10px"><input id="m-user" placeholder="username"><select id="m-role">${["contracts_manager","legal_reviewer","contracts_approver","commercial_manager","qaqc_manager","hse_manager","construction_manager","project_controls","procurement_manager","auditor","registry_manager","project_coordinator"].map(r => `<option>${r}</option>`).join("")}</select><button class="primary" id="m-add">Add to project</button></div>` : ""}</div>
+  ${d.assurance ? `<div class="card"><div class="row"><h2>Quality &amp; HSE</h2><span class="spacer"></span><a class="small" id="dash-qa">Open →</a></div>
+    <p>${d.assurance.inspections_pending} inspection(s) pending · ${d.assurance.ncrs_open} open NCR(s) (${d.assurance.ncrs_major_open} major) · ${d.assurance.recordables} recordable injur${d.assurance.recordables === 1 ? "y" : "ies"} · ${d.assurance.near_misses} near miss(es) · ${d.assurance.awaiting_investigation} awaiting investigation · actions open ${d.assurance.actions_open}${d.assurance.actions_overdue ? ` (${pill(d.assurance.actions_overdue + " OVERDUE", "bad")})` : ""}</p>
+    ${d.assurance.payment_holds.length ? `<table><tr><th>NCR holding payment</th><th>Subcontract · BOQ</th><th>Age</th></tr>${d.assurance.payment_holds.map(h => `<tr class="click" data-dqa="${h.id}"><td><span class="mono">${esc(h.number)}</span> ${esc(h.title)}</td><td class="small"><span class="mono">${esc(h.subcontract_number)}</span> · ${esc(h.boq_ref)}</td><td class="mono small">${h.age_days} d</td></tr>`).join("")}</table>` : ""}</div>` : ""}
   ${d.payments ? `<div class="card"><div class="row"><h2>Payments</h2><span class="spacer"></span><a class="small" id="dash-pay">Open →</a></div>
     <p>${d.payments.measurements_to_verify} measurement(s) to verify · ${d.payments.awaiting_approval} advice(s) awaiting approval (<b class="mono">${inr(d.payments.awaiting_approval_amount)}</b>) · with accounts <b class="mono">${inr(d.payments.with_accounts_amount)}</b>${d.payments.overdue.length ? ` · ${pill(d.payments.overdue.length + " OVERDUE", "bad")}` : ""}</p>
     ${d.payments.positions.length ? `<table><tr><th>Subcontract</th><th class="r">Certified</th><th class="r">Paid</th><th class="r">Retention held</th></tr>${d.payments.positions.map(x => `<tr><td class="mono">${esc(x.subcontract_number)}</td><td class="mono r">${inr(x.work_certified)} <span class="small muted">${x.certified_percent_of_value}%</span></td><td class="mono r">${inr(x.paid)}</td><td class="mono r">${inr(x.retention_held)}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
@@ -277,6 +280,8 @@ VIEWS.dashboard = async () => {
     $("#dash-var") && ($("#dash-var").onclick = () => go("variations"));
     $("#dash-mob") && ($("#dash-mob").onclick = () => go("mobilisation"));
     $("#dash-pay") && ($("#dash-pay").onclick = () => go("payments"));
+    $("#dash-qa") && ($("#dash-qa").onclick = () => go("assurance"));
+    document.querySelectorAll("[data-dqa]").forEach(r => r.onclick = () => go("assurance", { ncr: r.dataset.dqa }));
     document.querySelectorAll("[data-dmob]").forEach(r => r.onclick = () => go("mobilisation", { mtab: "enablers", en: r.dataset.dmob }));
     document.querySelectorAll("[data-dvar]").forEach(r => r.onclick = () => go("variations", { vo: r.dataset.dvar, vsub: null }));
                document.querySelectorAll("[data-sub-open]").forEach(r => r.onclick = () => go("subcontracts", { sub: r.dataset.subOpen })); })}`;
@@ -441,6 +446,187 @@ async function traceView(oid, p) {
       ${e.review_status === "SUBMITTED" ? `<div class="row"><button data-evr="${e.id}" data-d="ACCEPT">Accept &amp; close</button><button class="danger" data-evr="${e.id}" data-d="REJECT">Reject</button></div>` : ""}</div>`).join("") : `<p class="muted small">No evidence yet.</p>`}
     ${o.status !== "CLOSED" ? `<div class="row small" style="margin-top:8px"><select id="ev-rev">${revs.map(r => `<option value="${r.id}">${esc(r.label)}</option>`).join("")}</select><input id="ev-note" placeholder="note"><button class="primary" id="ev-go">Submit evidence</button></div>` : ""}`));
   return `<div class="card"><h2>Chain of evidence</h2><div class="chain">${parts.join(`<div class="arrow"></div>`)}</div></div>`;
+}
+
+// ---------------------------------------------------------------- quality & HSE (ADR-0011)
+const QA_CLS = { ACCEPTED: "ok", ACCEPTED_WITH_COMMENTS: "ok", REJECTED: "bad", REQUESTED: "warn", CANCELLED: "",
+  OPEN: "warn", DISPOSITION_PROPOSED: "info", IN_CORRECTION: "info", CLOSED: "ok", VOID: "", DONE: "info", VERIFIED: "ok",
+  REPORTED: "warn", INVESTIGATED: "info", MINOR: "", MAJOR: "bad", CRITICAL: "bad" };
+const qp = (x) => pill(String(x).replaceAll("_", " "), QA_CLS[x] || "");
+let bindQa = () => {};
+
+VIEWS.assurance = async () => {
+  const p = await api(`/api/v1/projects/${S.project}`);
+  const live = p.subcontracts.filter(s => ["EXECUTED", "ACTIVE"].includes(s.status));
+  if (!S.qtab || (S.qtab !== "hse" && !live.find(s => s.id === S.qtab))) S.qtab = live[0]?.id || "hse";
+  const tabs = `<div class="tabs">${live.map(s => `<a data-qtab="${s.id}" class="${s.id === S.qtab ? "on" : ""}">${esc(s.subcontract_number)} quality</a>`).join("")}
+    <a data-qtab="hse" class="${S.qtab === "hse" ? "on" : ""}">HSE register</a></div>`;
+  const docs = await api(`/api/v1/projects/${S.project}/documents`);
+  S.qrevs = docs.flatMap(d => d.revisions.map(x => ({ id: x.id, label: `${d.document_number} rev ${x.revision} — ${d.title}` })));
+  const body = S.qtab === "hse" ? await hseRegister() : await qualityRegister(S.qtab);
+  return `<h1>Quality &amp; HSE</h1><p class="sub">Inspections against the ITP, non-conformances with approved dispositions, and the HSE register. Results need evidence, a second person verifies, nothing reported is deleted, and every KPI shows how it is calculated.</p>
+  ${tabs}${body}${on(() => { document.querySelectorAll("[data-qtab]").forEach(a => a.onclick = () => { S.qtab = a.dataset.qtab; S.ncr = S.hse = null; render(); }); bindQa(); })}`;
+};
+
+const qRevSel = (id, blank) => `<select id="${id}">${blank ? `<option value="">(none)</option>` : ""}${S.qrevs.map(x => `<option value="${x.id}">${esc(x.label)}</option>`).join("")}</select>`;
+const kpiTiles = (ks, names) => `<div class="grid g5">${names.map(n => { const k = ks.find(x => x.name === n); if (!k) return "";
+  return `<div class="kpi" title="${esc(k.formula)} — numerator ${k.numerator}, denominator ${k.denominator ?? "n/a"}; source: ${esc(k.source)}${k.note ? " — " + esc(k.note) : ""}"><div class="v">${k.value ?? "—"}<span class="small"> ${esc(k.unit)}</span></div><div class="l">${esc(k.name)}</div></div>`; }).join("")}</div>`;
+const kpiTable = (ks) => `<details class="small"><summary>How these are calculated</summary><table>${ks.map(k => `<tr><td>${esc(k.name)}</td><td class="mono">${k.value ?? "—"} ${esc(k.unit)}</td><td class="muted">${esc(k.formula)} = ${k.numerator}${k.denominator !== null && k.denominator !== undefined ? " / " + k.denominator : ""} · ${esc(k.source)}${k.note ? " · " + esc(k.note) : ""}</td></tr>`).join("")}</table></details>`;
+
+function actionRows(list) {
+  return list.length ? `<table>${list.map(a => `<tr><td class="mono small">${esc(a.number)}</td><td class="small">${esc(a.description)}<div class="muted">${esc(a.owner_party.toLowerCase())}${a.owner ? " · " + esc(a.owner) : ""} · due <span class="${a.overdue ? "bad-text" : ""}">${esc(a.due_date)}</span>${a.evidence ? ` · <span class="mono">${esc(a.evidence.document_number)}</span>` : ""}${a.verified_by ? ` · verified by ${esc(a.verified_by)}` : a.done_by ? ` · done by ${esc(a.done_by)}` : ""}</div>${a.comment && a.status === "OPEN" ? `<div class="bad-text">Reopened: ${esc(a.comment)}</div>` : ""}</td>
+    <td>${qp(a.status)}</td><td class="row" style="flex-wrap:nowrap">${a.actions.includes("done") ? `<button data-cadone="${a.id}">Mark done</button>` : ""}${a.actions.includes("verify") ? `<button class="primary" data-caver="${a.id}" data-d="ACCEPT">Verify</button><button data-caver="${a.id}" data-d="REJECT">Reopen</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="small muted">No corrective actions.</p>`;
+}
+function bindActions(sourceType, sourceId) {
+  document.querySelectorAll("[data-cadone]").forEach(b => b.onclick = () => {
+    openModal(`<h2>Corrective action done</h2><div class="form"><label>Evidence</label>${qRevSel("cd-doc")}<label>Comment</label><input id="cd-c"></div><button class="primary" id="cd-go">Submit for verification</button>`);
+    $("#cd-go").onclick = async () => { try { await api(`/api/v1/corrective-actions/${b.dataset.cadone}/done`, { method: "POST", json: { evidence_revision_id: $("#cd-doc").value, comment: $("#cd-c").value } }); closeModal(); toast("Submitted for verification"); render(); } catch (e) {} };
+  });
+  document.querySelectorAll("[data-caver]").forEach(b => b.onclick = async () => { let comment = ""; if (b.dataset.d === "REJECT") { comment = prompt("What is still missing?"); if (!comment) return; }
+    try { await api(`/api/v1/corrective-actions/${b.dataset.caver}/verify`, { method: "POST", json: { decision: b.dataset.d, comment } }); toast(b.dataset.d === "ACCEPT" ? "Action verified" : "Action reopened"); render(); } catch (e) {} });
+  $("#ca-add") && ($("#ca-add").onclick = () => {
+    openModal(`<h2>Add corrective action</h2><div class="form"><label>Action</label><textarea id="ca-d" rows="2"></textarea><label>Owner</label><select id="ca-o"><option>SUBCONTRACTOR</option><option>EPC</option></select>
+      <label>Responsible person (EPC, optional username)</label><input id="ca-u"><label>Due</label><input id="ca-due" type="date"></div><button class="primary" id="ca-go">Add</button>`);
+    $("#ca-go").onclick = async () => { try { await api(`/api/v1/corrective-actions`, { method: "POST", json: { source_type: sourceType, source_id: sourceId, description: $("#ca-d").value, owner_party: $("#ca-o").value, owner_username: $("#ca-u").value || null, due_date: $("#ca-due").value } }); closeModal(); toast("Action added"); render(); } catch (e) {} };
+  });
+}
+
+async function qualityRegister(sid) {
+  const q = await api(`/api/v1/subcontracts/${sid}/quality`);
+  const R = q.reference;
+  const n = S.ncr && q.ncrs.find(x => x.id === S.ncr) ? await api(`/api/v1/ncrs/${S.ncr}`) : null;
+  bindQa = () => {
+    document.querySelectorAll("[data-ncr]").forEach(r => r.onclick = () => { S.ncr = r.dataset.ncr; render(); });
+    $("#ir-new") && ($("#ir-new").onclick = () => irModal(sid, R));
+    document.querySelectorAll("[data-irre]").forEach(b => b.onclick = () => irModal(sid, R, q.inspection_requests.find(i => i.id === b.dataset.irre)));
+    document.querySelectorAll("[data-irx]").forEach(b => b.onclick = async () => { const r = prompt("Reason for cancelling"); if (!r) return; try { await api(`/api/v1/inspection-requests/${b.dataset.irx}/cancel`, { method: "POST", json: { reason: r } }); render(); } catch (e) {} });
+    document.querySelectorAll("[data-irres]").forEach(b => b.onclick = () => {
+      const i = q.inspection_requests.find(x => x.id === b.dataset.irres);
+      openModal(`<h2>${esc(i.number)} · inspection result</h2><p class="small muted">${esc(i.activity)} · ${esc(i.itp_reference)} · ${esc(i.inspection_point)} point</p><div class="form">
+        <label>Result</label><select id="rr-r">${R.results.map(x => `<option>${x}</option>`).join("")}</select><label>Inspected on</label><input id="rr-d" type="date" value="${new Date().toISOString().slice(0, 10)}">
+        <label>Inspection report</label>${qRevSel("rr-doc")}<label>Comments (required unless accepted)</label><textarea id="rr-c" rows="2"></textarea></div><button class="primary" id="rr-go">Record result</button>`);
+      $("#rr-go").onclick = async () => { try { await api(`/api/v1/inspection-requests/${i.id}/result`, { method: "POST", json: { result: $("#rr-r").value, inspected_on: $("#rr-d").value, report_revision_id: $("#rr-doc").value, comment: $("#rr-c").value } }); closeModal(); toast("Result recorded"); render(); } catch (e) {} };
+    });
+    const ncrModal = (ir) => {
+      openModal(`<h2>Raise NCR${ir ? " from " + esc(ir.number) : ""}</h2><div class="form"><label>Title</label><input id="nc-t" value="${ir ? esc("Non-conformance: " + ir.activity) : ""}">
+        <label>Description</label><textarea id="nc-d" rows="3">${ir ? esc(ir.result_comment) : ""}</textarea><label>Severity</label><select id="nc-s">${R.severities.map(x => `<option>${x}</option>`).join("")}</select>
+        <label>Requirement not met (spec / code clause)</label><input id="nc-r"><label>BOQ item (payment is held for major/critical)</label><input id="nc-b" value="${ir ? esc(ir.boq_ref) : ""}">
+        <label>Evidence</label>${qRevSel("nc-e", true)}</div><button class="primary" id="nc-go">Raise NCR</button>`);
+      $("#nc-go").onclick = async () => { try { const r = await api(`/api/v1/subcontracts/${sid}/ncrs`, { method: "POST", json: { title: $("#nc-t").value, description: $("#nc-d").value, severity: $("#nc-s").value, requirement_reference: $("#nc-r").value, boq_ref: $("#nc-b").value, source_ir_id: ir?.id || null, evidence_revision_id: $("#nc-e").value || (ir?.report?.revision_id ?? null) } }); closeModal(); S.ncr = r.id; toast(`${r.number} raised${r.hold_payment ? " — payment held for BOQ " + r.boq_ref : ""}`); render(); } catch (e) {} };
+    };
+    $("#ncr-new") && ($("#ncr-new").onclick = () => ncrModal(null));
+    document.querySelectorAll("[data-irncr]").forEach(b => b.onclick = () => ncrModal(q.inspection_requests.find(i => i.id === b.dataset.irncr)));
+    if (!n) return;
+    const u = `/api/v1/ncrs/${n.id}`;
+    $("#nd-prop") && ($("#nd-prop").onclick = () => {
+      openModal(`<h2>${esc(n.number)} · propose disposition</h2><div class="form"><label>Root cause</label><textarea id="np-rc" rows="2"></textarea><label>Disposition</label><select id="np-d">${R.dispositions.map(x => `<option>${x}</option>`).join("")}</select>
+        <label>Cost borne by</label><select id="np-c">${R.cost_parties.map(x => `<option>${x}</option>`).join("")}</select><label>Note (technical justification required for use-as-is)</label><textarea id="np-n" rows="2"></textarea></div><button class="primary" id="np-go">Propose</button>`);
+      $("#np-go").onclick = async () => { try { await api(`${u}/disposition`, { method: "POST", json: { root_cause: $("#np-rc").value, disposition: $("#np-d").value, cost_responsibility: $("#np-c").value, note: $("#np-n").value } }); closeModal(); toast("Disposition proposed"); render(); } catch (e) {} };
+    });
+    document.querySelectorAll("[data-ndd]").forEach(b => b.onclick = async () => { let comment = ""; if (b.dataset.ndd === "REJECT") { comment = prompt("Why is the disposition not acceptable?"); if (!comment) return; }
+      try { await api(`${u}/disposition-decision`, { method: "POST", json: { decision: b.dataset.ndd, comment } }); toast(b.dataset.ndd === "APPROVE" ? "Disposition approved" : "Disposition rejected"); render(); } catch (e) {} });
+    $("#nd-close") && ($("#nd-close").onclick = () => {
+      openModal(`<h2>Close ${esc(n.number)}</h2><div class="form"><label>Closure evidence</label>${qRevSel("ncl-doc")}<label>Comment</label><input id="ncl-c"></div><button class="primary" id="ncl-go">Close NCR</button>`);
+      $("#ncl-go").onclick = async () => { try { await api(`${u}/close`, { method: "POST", json: { closure_revision_id: $("#ncl-doc").value, comment: $("#ncl-c").value } }); closeModal(); toast(`${n.number} closed${n.hold_payment ? " — payment hold released" : ""}`); render(); } catch (e) {} };
+    });
+    $("#nd-void") && ($("#nd-void").onclick = async () => { const r = prompt("Reason for voiding"); if (!r) return; try { await api(`${u}/void`, { method: "POST", json: { reason: r } }); render(); } catch (e) {} });
+    $("#nd-trace").onclick = async () => { const t = await api(`${u}/trace`);
+      openModal(`<h2>Chain of evidence · ${esc(n.number)}</h2><div class="chain">${t.edges.map(e => { const f = t.nodes.find(x => x.id === e.from), to = t.nodes.find(x => x.id === e.to);
+        return `<div class="link"><div class="k">${esc(e.type.replaceAll("_", " "))}</div>${esc(f.kind)}: ${esc(f.label)} → ${esc(to.kind)}: ${esc(to.label)}</div>`; }).join("")}</div>`); };
+    bindActions("NCR", n.id);
+  };
+  const NA = new Set(n?.actions || []);
+  return `${kpiTiles(q.kpis, ["First-pass inspection acceptance", "Open NCRs", "Average age of open NCRs", "Average days to close an NCR", "Corrective-action closure"])}
+  ${q.payment_holds.length ? `<p class="notice risk small" style="margin-top:12px">Payment held for BOQ ${q.payment_holds.map(h => `<b class="mono">${esc(h.boq_ref)}</b> (${esc(h.number)})`).join(", ")} until the NCR is closed.</p>` : ""}
+  ${kpiTable(q.kpis)}<br>
+  <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)"><div>
+    <div class="card"><div class="row"><h2>Inspection requests</h2><span class="spacer"></span>${q.can.request ? `<button id="ir-new">+ Inspection request</button>` : ""}</div>
+      ${q.inspection_requests.length ? `<table><tr><th>IR</th><th>Activity</th><th>Result</th><th></th></tr>${q.inspection_requests.map(i => `<tr><td class="mono">${esc(i.number)}${i.attempt > 1 ? `<div class="small muted">attempt ${i.attempt}</div>` : ""}</td>
+        <td class="small">${esc(i.activity)}<div class="muted">${esc(i.itp_reference)} · ${esc(i.inspection_point.toLowerCase())} · ${esc(i.location)}${i.boq_ref ? " · BOQ " + esc(i.boq_ref) : ""} · ${esc(i.inspected_on || i.requested_for)}</div>${i.result_comment ? `<div>${esc(i.result_comment)}</div>` : ""}${i.ncr ? `<div>→ <span class="mono">${esc(i.ncr.number)}</span></div>` : ""}</td>
+        <td>${qp(i.status)}${i.inspected_by ? `<div class="small muted">${esc(i.inspected_by)}</div>` : ""}</td>
+        <td class="row" style="flex-wrap:nowrap">${i.actions.includes("inspect") ? `<button class="primary" data-irres="${i.id}">Result</button>` : ""}${i.actions.includes("raise_ncr") ? `<button data-irncr="${i.id}">Raise NCR</button>` : ""}${i.actions.includes("reinspect") ? `<button data-irre="${i.id}">Re-inspect</button>` : ""}${i.actions.includes("cancel") ? `<button data-irx="${i.id}">Cancel</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="small muted">No inspections yet.</p>`}</div>
+    <div class="card"><div class="row"><h2>Non-conformance reports</h2><span class="spacer"></span>${q.can.raise_ncr ? `<button id="ncr-new">+ NCR</button>` : ""}</div>
+      ${q.ncrs.length ? `<table><tr><th>NCR</th><th>Non-conformance</th><th>Status</th></tr>${q.ncrs.map(x => `<tr class="click" data-ncr="${x.id}" style="${x.id === S.ncr ? "background:#f2f9f9" : ""}"><td class="mono">${esc(x.number)}<div class="small muted">${x.age_days} d</div></td>
+        <td class="small">${esc(x.title)}<div class="muted">${x.boq_ref ? "BOQ " + esc(x.boq_ref) + " · " : ""}${x.actions_total ? `${x.actions_total - x.actions_open}/${x.actions_total} actions verified` : "no actions"}</div></td>
+        <td>${qp(x.severity)} ${qp(x.status)}${x.hold_payment && ["OPEN", "DISPOSITION_PROPOSED", "IN_CORRECTION"].includes(x.status) ? " " + pill("HOLDS PAYMENT", "bad") : ""}</td></tr>`).join("")}</table>` : `<p class="small muted">No NCRs.</p>`}</div>
+  </div><div>${n ? `<div class="card"><div class="row"><h2>${esc(n.number)} · ${esc(n.title)}</h2><span class="spacer"></span>${qp(n.severity)} ${qp(n.status)}</div>
+      <p class="small muted">Raised ${esc(n.raised_on)} by ${esc(n.raised_by)}${n.source_ir ? ` from <span class="mono">${esc(n.source_ir.number)}</span>` : ""} · ${esc(n.location)}${n.requirement_reference ? " · " + esc(n.requirement_reference) : ""}</p>
+      <p>${esc(n.description)}</p>${n.evidence ? `<p class="small">Evidence <span class="mono">${esc(n.evidence.document_number)} rev ${esc(n.evidence.revision)}</span></p>` : ""}
+      ${n.hold_payment ? `<p class="notice ${["CLOSED", "VOID"].includes(n.status) ? "" : "risk"} small">${["CLOSED", "VOID"].includes(n.status) ? "Payment hold released" : "Holding payment"} for BOQ <b class="mono">${esc(n.boq_ref)}</b></p>` : ""}
+      <div class="row">${NA.has("propose") ? `<button class="primary" id="nd-prop">Propose disposition</button>` : ""}${NA.has("approve_disposition") ? `<button class="primary" data-ndd="APPROVE">Approve disposition</button><button data-ndd="REJECT">Reject</button>` : ""}
+        ${NA.has("close") ? `<button class="primary" id="nd-close">Close NCR</button>` : ""}${NA.has("void") ? `<button class="danger" id="nd-void">Void</button>` : ""}<span class="spacer"></span><button id="nd-trace">Chain of evidence</button></div>
+      <div class="vsec"><h3>Disposition</h3>${n.disposition ? `<p>${pill(n.disposition.replaceAll("_", " "))} · cost: ${esc((n.cost_responsibility || "").toLowerCase())} · proposed by ${esc(n.proposed_by)}${n.approved_by ? ` · approved by <b>${esc(n.approved_by)}</b>` : ""}</p><p class="small"><b>Root cause:</b> ${esc(n.root_cause)}</p>${n.disposition_note ? `<p class="small">${esc(n.disposition_note)}</p>` : ""}` : `<p class="small muted">Not yet proposed.</p>`}</div>
+      <div class="vsec"><div class="row"><h3>Corrective actions</h3><span class="spacer"></span>${NA.has("add_action") ? `<button id="ca-add">+ Action</button>` : ""}</div>${actionRows(n.corrective_actions)}</div>
+      ${n.closed_by ? `<div class="vsec"><h3>Closure</h3><p class="small">Closed ${esc(n.closed_on)} by <b>${esc(n.closed_by)}</b>${n.closure_evidence ? ` · <span class="mono">${esc(n.closure_evidence.document_number)}</span>` : ""}</p></div>` : ""}
+      ${n.void_reason ? `<p class="small">Void: ${esc(n.void_reason)}</p>` : ""}
+      <div class="vsec"><h3>History</h3><table>${n.history.map(h => `<tr><td class="mono small" style="white-space:nowrap">${esc(h.at.replace("T", " ").slice(0, 16))}</td><td class="small" style="white-space:nowrap">${esc(h.actor)}</td><td class="mono small">${esc(h.action)}</td><td class="small muted">${esc(h.reason || "")}</td></tr>`).join("")}</table></div></div>`
+    : `<div class="card"><p class="muted">Select an NCR to see its disposition, corrective actions and history.</p></div>`}</div></div>`;
+}
+
+function irModal(sid, R, prev) {
+  openModal(`<h2>${prev ? "Re-inspection after " + esc(prev.number) : "New inspection request"}</h2><div class="form">
+    <label>ITP reference</label><input id="ir-itp" value="${esc(prev?.itp_reference || "")}"><label>Inspection point</label><select id="ir-pt">${R.points.map(x => `<option ${x === prev?.inspection_point ? "selected" : ""}>${x}</option>`).join("")}</select>
+    <label>Activity</label><input id="ir-act" value="${prev ? esc("Re-inspection: " + prev.activity) : ""}"><label>Location</label><input id="ir-loc" value="${esc(prev?.location || "")}">
+    <label>BOQ item</label><input id="ir-boq" value="${esc(prev?.boq_ref || "")}"><label>Requested for</label><input id="ir-date" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+    <button class="primary" id="ir-go">Request inspection</button>`);
+  $("#ir-go").onclick = async () => { try { const r = await api(`/api/v1/subcontracts/${sid}/inspection-requests`, { method: "POST", json: { itp_reference: $("#ir-itp").value, inspection_point: $("#ir-pt").value,
+    activity: $("#ir-act").value, location: $("#ir-loc").value, boq_ref: $("#ir-boq").value, requested_for: $("#ir-date").value, previous_ir_id: prev?.id || null } }); closeModal(); toast(`${r.number} requested`); render(); } catch (e) {} };
+}
+
+async function hseRegister() {
+  const h = await api(`/api/v1/projects/${S.project}/hse`);
+  const e = S.hse && h.events.find(x => x.id === S.hse) ? await api(`/api/v1/hse-events/${S.hse}`) : null;
+  bindQa = () => {
+    document.querySelectorAll("[data-hse]").forEach(r => r.onclick = () => { S.hse = r.dataset.hse; render(); });
+    $("#hse-new") && ($("#hse-new").onclick = () => {
+      openModal(`<h2>Report an HSE event</h2><p class="small muted">Report everything — near misses and unsafe conditions included. Reports are never deleted. Record a count of people affected, not names or medical details.</p><div class="form">
+        <label>Type</label><select id="hn-t">${h.reference.types.map(x => `<option>${x}</option>`).join("")}</select>
+        <label>Injury severity (injury incidents only)</label><select id="hn-s"><option>NONE</option>${h.reference.severities.map(x => `<option>${x}</option>`).join("")}</select>
+        <label>Date</label><input id="hn-d" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Time</label><input id="hn-tm" type="time">
+        <label>Location</label><input id="hn-l"><label>Subcontract</label><select id="hn-sc"><option value="">(project-wide)</option>${h.subcontracts.map(s => `<option value="${s.id}">${esc(s.number)}</option>`).join("")}</select>
+        <label>What happened</label><textarea id="hn-desc" rows="3"></textarea><label>Immediate action taken</label><textarea id="hn-ia" rows="2"></textarea><label>People affected (count)</label><input id="hn-p" type="number" min="0" value="0"></div>
+        <button class="primary" id="hn-go">Report</button>`);
+      $("#hn-go").onclick = async () => { try { const r = await api(`/api/v1/projects/${S.project}/hse-events`, { method: "POST", json: { event_type: $("#hn-t").value, severity: $("#hn-t").value === "INCIDENT" ? $("#hn-s").value : "NONE",
+        occurred_on: $("#hn-d").value, occurred_time: $("#hn-tm").value, location: $("#hn-l").value, subcontract_id: $("#hn-sc").value || null, description: $("#hn-desc").value, immediate_action: $("#hn-ia").value, persons_affected: Number($("#hn-p").value || 0) } });
+        closeModal(); S.hse = r.id; toast(`${r.number} reported — thank you`); render(); } catch (er) {} };
+    });
+    $("#mh-go") && ($("#mh-go").onclick = async () => { try { await api(`/api/v1/subcontracts/${$("#mh-sc").value}/manhours`, { method: "PUT", json: { month: $("#mh-m").value, hours: Number($("#mh-h").value), source: $("#mh-src").value } }); toast("Man-hours recorded"); render(); } catch (er) {} });
+    if (!e) return;
+    const u = `/api/v1/hse-events/${e.id}`;
+    $("#he-inv") && ($("#he-inv").onclick = () => {
+      openModal(`<h2>${esc(e.number)} · investigation</h2><div class="form"><label>Root cause</label><textarea id="hi-rc" rows="2">${esc(e.root_cause)}</textarea><label>Findings</label><textarea id="hi-f" rows="3">${esc(e.findings)}</textarea>
+        <label>Investigation report${e.recordable ? " (required)" : ""}</label>${qRevSel("hi-doc", true)}<label>Lost days</label><input id="hi-ld" type="number" min="0" value="${e.lost_days}"></div><button class="primary" id="hi-go">Record investigation</button>`);
+      $("#hi-go").onclick = async () => { try { await api(`${u}/investigation`, { method: "POST", json: { root_cause: $("#hi-rc").value, findings: $("#hi-f").value, investigation_revision_id: $("#hi-doc").value || null, lost_days: Number($("#hi-ld").value || 0) } }); closeModal(); toast("Investigation recorded"); render(); } catch (er) {} };
+    });
+    $("#he-rec") && ($("#he-rec").onclick = () => {
+      openModal(`<h2>${esc(e.number)} · reclassify</h2><p class="small muted">The original classification stays in the history. A downgrade is shown in the KPIs and cannot be made by the person who reported it.</p><div class="form">
+        <label>Type</label><select id="hr-t">${h.reference.types.map(x => `<option ${x === e.type ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <label>Severity</label><select id="hr-s"><option>NONE</option>${h.reference.severities.map(x => `<option ${x === e.severity ? "selected" : ""}>${x}</option>`).join("")}</select><label>Reason</label><textarea id="hr-r" rows="2"></textarea></div><button class="primary" id="hr-go">Reclassify</button>`);
+      $("#hr-go").onclick = async () => { try { await api(`${u}/reclassify`, { method: "POST", json: { event_type: $("#hr-t").value, severity: $("#hr-s").value, reason: $("#hr-r").value } }); closeModal(); toast("Reclassified"); render(); } catch (er) {} };
+    });
+    $("#he-close") && ($("#he-close").onclick = async () => { try { await api(`${u}/close`, { method: "POST" }); toast(`${e.number} closed`); render(); } catch (er) {} });
+    bindActions("HSE", e.id);
+  };
+  const EA = new Set(e?.actions || []);
+  const sevCls = (x) => ({ FIRST_AID: "warn", MEDICAL_TREATMENT: "bad", RESTRICTED_WORK: "bad", LOST_TIME: "bad", FATALITY: "bad" }[x] || "");
+  return `${kpiTiles(h.kpis, ["Recordable injury rate (TRIR)", "Lost-time injury frequency (LTIFR)", "Near misses reported", "Corrective-action closure", "Events reclassified downward"])}
+  ${kpiTable(h.kpis)}<br>
+  <div class="grid" style="grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)"><div>
+    <div class="card"><div class="row"><h2>HSE register</h2><span class="spacer"></span>${h.can.report ? `<button class="primary" id="hse-new">Report an event</button>` : ""}</div>
+      <table><tr><th>No.</th><th>Event</th><th>Status</th></tr>${h.events.map(x => `<tr class="click" data-hse="${x.id}" style="${x.id === S.hse ? "background:#f2f9f9" : ""}"><td class="mono">${esc(x.number)}<div class="small muted">${esc(x.occurred_on)}</div></td>
+        <td class="small">${pill(x.type.replaceAll("_", " "), x.type === "INCIDENT" ? "bad" : x.type === "NEAR_MISS" ? "warn" : "")} ${x.severity !== "NONE" ? pill(x.severity.replaceAll("_", " "), sevCls(x.severity)) : ""}${x.recordable ? " " + pill("RECORDABLE", "bad") : ""}${x.reclassified ? " " + pill("RECLASSIFIED", "info") : ""}
+          <div>${esc(x.description.slice(0, 110))}${x.description.length > 110 ? "…" : ""}</div><div class="muted">${esc(x.location)} · ${esc(x.subcontract_number)}${x.actions_total ? ` · ${x.actions_total - x.actions_open}/${x.actions_total} actions verified` : ""}</div></td><td>${qp(x.status)}</td></tr>`).join("")}</table></div>
+    <div class="card"><h2>Man-hours (exposure)</h2><table><tr><th>Subcontract</th><th>Months recorded</th></tr>${Object.entries(h.manhours).map(([k, rows]) => `<tr><td class="mono">${esc(k)}</td><td class="small mono">${rows.map(r => `${esc(r.month)}: ${Number(r.hours).toLocaleString("en-IN")}`).join(" · ") || "—"}</td></tr>`).join("")}</table>
+      ${h.can.hours ? `<div class="row"><select id="mh-sc">${h.subcontracts.map(s => `<option value="${s.id}">${esc(s.number)}</option>`).join("")}</select><input id="mh-m" type="month" value="${new Date().toISOString().slice(0, 7)}"><input id="mh-h" type="number" min="0" placeholder="hours" style="width:110px"><input id="mh-src" placeholder="source, e.g. gate system"><button id="mh-go">Record</button></div>` : ""}</div>
+  </div><div>${e ? `<div class="card"><div class="row"><h2>${esc(e.number)} · ${esc(e.type.replaceAll("_", " ").toLowerCase())}</h2><span class="spacer"></span>${e.severity !== "NONE" ? pill(e.severity.replaceAll("_", " "), sevCls(e.severity)) : ""} ${qp(e.status)}</div>
+      <p class="small muted">${esc(e.occurred_on)} ${esc(e.occurred_time)} · ${esc(e.location)} · ${esc(e.subcontract_number)} · reported by ${esc(e.reported_by)} · ${e.persons_affected} person(s) affected${e.lost_days ? ` · ${e.lost_days} lost days` : ""}</p>
+      <p>${esc(e.description)}</p>${e.immediate_action ? `<p class="small"><b>Immediate action:</b> ${esc(e.immediate_action)}</p>` : ""}
+      <div class="row">${EA.has("investigate") ? `<button class="primary" id="he-inv">Investigate</button>` : ""}${EA.has("reclassify") ? `<button id="he-rec">Reclassify</button>` : ""}${EA.has("close") ? `<button class="primary" id="he-close">Close</button>` : ""}</div>
+      <div class="vsec"><h3>Classification history</h3><table>${e.classification_history.map(c => `<tr><td class="mono small" style="white-space:nowrap">${esc(c.at.slice(0, 16).replace("T", " "))}</td><td class="small" style="white-space:nowrap">${esc(c.by)}</td><td class="small">${esc(c.event_type.replaceAll("_", " ").toLowerCase())} / ${esc(c.severity.replaceAll("_", " ").toLowerCase())}${c.downgrade ? " " + pill("DOWNGRADE", "warn") : ""}</td><td class="small muted">${esc(c.reason)}</td></tr>`).join("")}</table></div>
+      <div class="vsec"><h3>Investigation</h3>${e.investigated_by ? `<p class="small"><b>Root cause:</b> ${esc(e.root_cause)}</p><p class="small"><b>Findings:</b> ${esc(e.findings)}</p><p class="small muted">By ${esc(e.investigated_by)}${e.investigation_report ? ` · <span class="mono">${esc(e.investigation_report.document_number)}</span>` : ""}</p>` : `<p class="small muted">${e.needs_investigation ? "Required before closing." : "Not required for this type."}</p>`}</div>
+      <div class="vsec"><div class="row"><h3>Corrective actions</h3><span class="spacer"></span>${EA.has("add_action") ? `<button id="ca-add">+ Action</button>` : ""}</div>${actionRows(e.corrective_actions)}</div>
+      <div class="vsec"><h3>History</h3><table>${e.history.map(x => `<tr><td class="mono small" style="white-space:nowrap">${esc(x.at.replace("T", " ").slice(0, 16))}</td><td class="small" style="white-space:nowrap">${esc(x.actor)}</td><td class="mono small">${esc(x.action)}</td><td class="small muted">${esc(x.reason || "")}</td></tr>`).join("")}</table></div></div>`
+    : `<div class="card"><p class="muted">Select an event to see its classification history, investigation and actions.</p></div>`}</div></div>`;
 }
 
 // ---------------------------------------------------------------- measurement & payments (ADR-0010)

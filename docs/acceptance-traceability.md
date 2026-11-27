@@ -72,3 +72,8 @@
 | PAY-04 | Measurement verified by a second person; only verified measurements and incorporated variations paid, once; deductions need evidence | `test_measurement_rules`, `test_nothing_is_paid_twice_*`, `test_deductions_*`, `test_return_goes_back_to_draft` | ✅ |
 | PAY-05 | Accounts pays outside the system and uploads the receipt: part payment, no overpayment, date and reference rules, receipt stored as a document; print, trace, access | `test_accounts_records_payment_with_receipt`, `test_print_trace_access_and_terms_required` | ✅ |
 | REC-01 | Restore drill | — | Requires the pilot environment |
+| QA-01 | Inspection result needs the report and a second person; re-inspections tracked and excluded from first-pass acceptance | `test_inspection_result_*`, `test_reinspection_chain_*` | ✅ |
+| QA-02 | NCR disposition approved by QA (not the proposer); closure needs verified actions and evidence; void by another QA person | `test_ncr_lifecycle_*`, `test_void_*` | ✅ |
+| QA-03 | Major NCR holds payment for its BOQ item until closed; traceable | `test_major_ncr_holds_payment_until_closed` | ✅ |
+| HSE-01 | Anyone can report; severity rules; never deleted; reclassification keeps history, downgrades counted and not by the reporter | `test_anyone_can_report_*`, `test_reclassification_*` | ✅ |
+| HSE-02 | Investigation and verified actions before closing; exposure-adjusted rates with stated definitions | `test_closing_hse_events_*`, `test_manhours_kpi_definitions_and_access` | ✅ |

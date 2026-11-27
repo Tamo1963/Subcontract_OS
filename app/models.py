@@ -710,6 +710,128 @@ class PaymentRecord(Base):
     recorded_by: Mapped[str] = mapped_column(String(36))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+# ---------------------------------------------------------------- quality and HSE (ADR-0011)
+class InspectionRequest(Base):
+    """A request for QA inspection at an ITP point. The result needs the inspection report as evidence."""
+    __tablename__ = "assurance_inspection_requests"
+    __table_args__ = (UniqueConstraint("subcontract_id", "ir_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    ir_number: Mapped[str] = mapped_column(String(20))
+    itp_reference: Mapped[str] = mapped_column(String(100))
+    inspection_point: Mapped[str] = mapped_column(String(20))        # HOLD | WITNESS | REVIEW | SURVEILLANCE
+    activity: Mapped[str] = mapped_column(String(300))
+    location: Mapped[str] = mapped_column(String(200), default="")
+    boq_ref: Mapped[str] = mapped_column(String(60), default="")
+    requested_for: Mapped[str] = mapped_column(String(10))
+    previous_ir_id: Mapped[str | None] = mapped_column(ForeignKey("assurance_inspection_requests.id"), nullable=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(30), default="REQUESTED")
+    raised_by: Mapped[str] = mapped_column(String(36))
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    inspected_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    inspected_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    result_comment: Mapped[str] = mapped_column(Text, default="")
+    report_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+
+
+class NonConformance(Base):
+    __tablename__ = "assurance_ncrs"
+    __table_args__ = (UniqueConstraint("subcontract_id", "ncr_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    ncr_number: Mapped[str] = mapped_column(String(20))
+    source_ir_id: Mapped[str | None] = mapped_column(ForeignKey("assurance_inspection_requests.id"), nullable=True)
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text)
+    location: Mapped[str] = mapped_column(String(200), default="")
+    boq_ref: Mapped[str] = mapped_column(String(60), default="")
+    requirement_reference: Mapped[str] = mapped_column(String(200), default="")   # spec / code clause not met
+    severity: Mapped[str] = mapped_column(String(10))                # MINOR | MAJOR | CRITICAL
+    hold_payment: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(30), default="OPEN")
+    evidence_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    raised_by: Mapped[str] = mapped_column(String(36))
+    raised_on: Mapped[str] = mapped_column(String(10))
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    disposition: Mapped[str | None] = mapped_column(String(20), nullable=True)  # REWORK | REPAIR | USE_AS_IS | REJECT_REPLACE
+    disposition_note: Mapped[str] = mapped_column(Text, default="")
+    cost_responsibility: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    proposed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    closed_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    closure_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    void_reason: Mapped[str] = mapped_column(Text, default="")
+
+
+class HseEvent(Base):
+    """Incident, near miss, unsafe act/condition or observation. Never deleted; reclassification keeps history."""
+    __tablename__ = "assurance_hse_events"
+    __table_args__ = (UniqueConstraint("project_id", "event_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str | None] = mapped_column(ForeignKey("contracts_subcontracts.id"), nullable=True, index=True)
+    event_number: Mapped[str] = mapped_column(String(20))
+    event_type: Mapped[str] = mapped_column(String(30))
+    severity: Mapped[str] = mapped_column(String(30), default="NONE")
+    occurred_on: Mapped[str] = mapped_column(String(10))
+    occurred_time: Mapped[str] = mapped_column(String(5), default="")
+    location: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text)
+    immediate_action: Mapped[str] = mapped_column(Text, default="")
+    persons_affected: Mapped[int] = mapped_column(Integer, default=0)   # a count only: no names or medical details
+    lost_days: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(30), default="REPORTED")
+    reported_by: Mapped[str] = mapped_column(String(36))
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    findings: Mapped[str] = mapped_column(Text, default="")
+    investigated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    investigation_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    classification_history: Mapped[list] = mapped_column(JSON, default=list)
+    closed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    closed_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+
+
+class CorrectiveAction(Base):
+    __tablename__ = "assurance_corrective_actions"
+    __table_args__ = (UniqueConstraint("project_id", "action_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str | None] = mapped_column(ForeignKey("contracts_subcontracts.id"), nullable=True)
+    action_number: Mapped[str] = mapped_column(String(20))
+    source_type: Mapped[str] = mapped_column(String(10))       # NCR | HSE
+    source_id: Mapped[str] = mapped_column(String(36), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    owner_party: Mapped[str] = mapped_column(String(20))       # SUBCONTRACTOR | EPC
+    owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    due_date: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20), default="OPEN")   # OPEN | DONE | VERIFIED
+    evidence_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    done_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    done_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    verified_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    verified_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ManHours(Base):
+    """Exposure hours per subcontract and month: the denominator for HSE rates."""
+    __tablename__ = "assurance_manhours"
+    __table_args__ = (UniqueConstraint("subcontract_id", "month"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    month: Mapped[str] = mapped_column(String(7))               # YYYY-MM
+    hours: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(200), default="")
+    recorded_by: Mapped[str] = mapped_column(String(36))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 # ---------------------------------------------------------------- governance
 class AuditEvent(Base):
     """Append-only business-event ledger."""

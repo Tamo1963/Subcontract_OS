@@ -63,6 +63,7 @@ def dashboard(pid: str, user: User = Depends(current_user), db: Session = Depend
         "variations": _variation_kpis(db, pid, subs),
         "mobilisation": _mobilisation_kpis(db, pid, subs),
         "payments": _payment_kpis(db, pid, subs),
+        "assurance": _assurance_kpis(db, pid, subs),
         "overdue_obligations": [o for o in obs if o["overdue"]],
         "upcoming_obligations": upcoming,
     }
@@ -141,3 +142,26 @@ def _payment_kpis(db, pid, subs):
             "positions": [{"subcontract_number": s.subcontract_number, **P.position(db, s)}
                           for s in subs if s.status in ("EXECUTED", "ACTIVE")],
             "month": month}
+
+
+def _assurance_kpis(db, pid, subs):
+    from app.models import CorrectiveAction, HseEvent, InspectionRequest, NonConformance
+    from app.services import assurance as A
+    t = date.today().isoformat()
+    ncrs = [n for n in db.scalars(select(NonConformance).where(NonConformance.project_id == pid)) if n.status in A.NCR_OPEN]
+    ev = list(db.scalars(select(HseEvent).where(HseEvent.project_id == pid)))
+    acts = [a for a in db.scalars(select(CorrectiveAction).where(CorrectiveAction.project_id == pid)) if a.status != "VERIFIED"]
+    num = {s.id: s.subcontract_number for s in subs}
+    return {"inspections_pending": sum(1 for _ in db.scalars(select(InspectionRequest.id).where(
+                InspectionRequest.project_id == pid, InspectionRequest.status == "REQUESTED"))),
+            "ncrs_open": len(ncrs), "ncrs_major_open": sum(n.severity != "MINOR" for n in ncrs),
+            "payment_holds": [{"id": n.id, "number": n.ncr_number, "subcontract_number": num.get(n.subcontract_id, "?"),
+                               "boq_ref": n.boq_ref, "title": n.title,
+                               "age_days": (date.today() - date.fromisoformat(n.raised_on)).days}
+                              for n in ncrs if n.hold_payment],
+            "hse_open": sum(e.status != "CLOSED" for e in ev),
+            "recordables": sum(A.is_recordable(e) for e in ev),
+            "near_misses": sum(e.event_type == "NEAR_MISS" for e in ev),
+            "awaiting_investigation": sum(e.status == "REPORTED" and A.needs_investigation(e) for e in ev),
+            "actions_open": len(acts), "actions_overdue": sum(a.due_date < t for a in acts),
+            "project_kpis": A.kpis(db, [s.id for s in subs], project_id=pid)}

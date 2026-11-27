@@ -300,6 +300,7 @@ def run(c):
     seed_variations(c, pid, sc1["id"], ltr["revision_id"], enablers)
     sc3 = seed_sc3(c, pid, mcid, konkan["id"], enablers)
     seed_payments(c, pid, sc1["id"])
+    seed_assurance(c, pid, sc1["id"], sc3["id"])
 
     # Subcontract SC-101-02 (civil): stuck at the release gate --------------
     sc2 = ok(c.post("/api/v1/subcontracts", headers=H("anita.contracts"), json={
@@ -316,6 +317,107 @@ def run(c):
     return {"project_id": pid, "main_contract_id": mcid, "sc1": sc1["id"], "sc2": sc2["id"], "sc3": sc3["id"],
             "enablers": enablers, "p202": p202["id"],
             "shakti": shakti["id"]}
+
+
+def seed_assurance(c, pid, sc, sc3):
+    """Quality and HSE registers (ADR-0011)."""
+    H = lambda u: {"X-User": u}   # noqa: E731
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    post = lambda who, url, body, code=None: ok(c.post(f"/api/v1{url}", headers=H(who), json=body))  # noqa: E731
+
+    def doc(who, file, number, title, sub=sc, cls=None):
+        kw = {"subcontract_id": sub} if sub else {}
+        rid = upload(c, who, pid, SAMPLES / file, number, "0", "CORRESPONDENCE", title=title,
+                     source_party="EPC_CONTRACTOR", **kw)["revision_id"]
+        ok(c.post(f"/api/v1/revisions/{rid}/approve", headers=H("vikram.legal"), json={}))   # registered record
+        return rid
+
+    # Inspections and NCRs on SC-101-01
+    ir1 = post("rohan.site", f"/subcontracts/{sc}/inspection-requests", {
+        "itp_reference": "ITP-PIP-001 step 12", "inspection_point": "HOLD", "activity": "Hydrotest of test pack TP-0003",
+        "location": "Line 6-P-1201", "boq_ref": "5.02", "requested_for": day(-12)})
+    post("arjun.qaqc", f"/inspection-requests/{ir1['id']}/result", {"result": "ACCEPTED", "inspected_on": day(-12),
+         "report_revision_id": doc("arjun.qaqc", "IRR-SC-101-01-001_Hydrotest_TP-0003.txt", "IRR-SC-101-01-001", "Inspection report: hydrotest TP-0003")})
+    ir2 = post("rohan.site", f"/subcontracts/{sc}/inspection-requests", {
+        "itp_reference": "ITP-PIP-001 step 8", "inspection_point": "WITNESS", "activity": "Radiography of butt welds, line 6-P-1203",
+        "location": "Rack PR-2", "boq_ref": "2.01", "requested_for": day(-9)})
+    rt = doc("arjun.qaqc", "IRR-SC-101-01-002_RT_Report_PR2.txt", "IRR-SC-101-01-002", "Radiography report: line 6-P-1203")
+    post("arjun.qaqc", f"/inspection-requests/{ir2['id']}/result", {"result": "REJECTED", "inspected_on": day(-8),
+         "report_revision_id": rt, "comment": "Repair rate 7.8% exceeds the 5% limit of PS-301 cl. 9.4"})
+    n1 = post("arjun.qaqc", f"/subcontracts/{sc}/ncrs", {
+        "title": "Weld repair rate above specification limit, line 6-P-1203", "severity": "MAJOR", "source_ir_id": ir2["id"],
+        "description": "14 of 180 joints rejected on radiography (7.8%) against the 5% limit; porosity and lack of fusion.",
+        "requirement_reference": "Piping specification PS-301 cl. 9.4", "evidence_revision_id": rt, "raised_on": day(-8)})
+    post("rohan.site", f"/ncrs/{n1['id']}/disposition", {"disposition": "REPAIR", "cost_responsibility": "SUBCONTRACTOR",
+         "root_cause": "Two welders working outside qualified parameters; preheat not checked on night shift.",
+         "note": "Repair to WPS-R-02, re-radiograph 100% of the line, retrain welders."})
+    post("arjun.qaqc", f"/ncrs/{n1['id']}/disposition-decision", {"decision": "APPROVE", "comment": "Repair accepted"})
+    a1 = post("arjun.qaqc", "/corrective-actions", {"source_type": "NCR", "source_id": n1["id"], "owner_party": "SUBCONTRACTOR",
+         "description": "Repair the 14 rejected joints, re-radiograph line 6-P-1203 and requalify welders W-17 and W-22",
+         "due_date": day(3)})
+    post("rohan.site", f"/corrective-actions/{a1['id']}/done", {"evidence_revision_id": doc(
+        "rohan.site", "WRR-SC-101-01-014_Weld_Repair_Record.txt", "WRR-SC-101-01-014", "Weld repair record, line 6-P-1203"),
+        "comment": "Repairs re-radiographed; all accepted"})
+    post("rohan.site", f"/subcontracts/{sc}/inspection-requests", {
+        "itp_reference": "ITP-PIP-001 step 8", "inspection_point": "WITNESS", "activity": "Re-radiography after repair, line 6-P-1203",
+        "location": "Rack PR-2", "requested_for": day(1), "previous_ir_id": ir2["id"]})
+    n2 = post("arjun.qaqc", f"/subcontracts/{sc}/ncrs", {
+        "title": "Pipe supports painted before dimensional inspection", "severity": "MINOR", "boq_ref": "3.01",
+        "description": "36 supports on PR-1 painted before the dimensional check required by the ITP.",
+        "requirement_reference": "ITP-PIP-001 step 5", "raised_on": day(-24)})
+    post("rohan.site", f"/ncrs/{n2['id']}/disposition", {"disposition": "REWORK", "cost_responsibility": "SUBCONTRACTOR",
+         "root_cause": "ITP step 5 not shown on the painting crew's work pack."})
+    post("arjun.qaqc", f"/ncrs/{n2['id']}/disposition-decision", {"decision": "APPROVE"})
+    a2 = post("arjun.qaqc", "/corrective-actions", {"source_type": "NCR", "source_id": n2["id"], "owner_party": "SUBCONTRACTOR",
+         "description": "Strip paint, inspect, repaint; add a hold point before painting to the work packs", "due_date": day(-14)})
+    closure = doc("rohan.site", "NCR-002-CLOSURE_Supports_Inspection.txt", "NCR-SC-101-01-002-CL", "NCR-002 closure record")
+    post("rohan.site", f"/corrective-actions/{a2['id']}/done", {"evidence_revision_id": closure})
+    post("arjun.qaqc", f"/corrective-actions/{a2['id']}/verify", {"decision": "ACCEPT"})
+    post("arjun.qaqc", f"/ncrs/{n2['id']}/close", {"closure_revision_id": closure})
+
+    # HSE register
+    tbt = doc("rohan.site", "TBT-SC-101-01-031_Toolbox_Talk.txt", "TBT-SC-101-01-031", "Toolbox talk: tool lanyards")
+    e1 = post("rohan.site", f"/projects/{pid}/hse-events", {"event_type": "NEAR_MISS", "occurred_on": day(-25),
+         "occurred_time": "10:40", "location": "Rack PR-2, level +9 m", "subcontract_id": sc,
+         "description": "Spanner dropped from the rack landed 2 m from a worker; area was not barricaded below.",
+         "immediate_action": "Work stopped, area below barricaded, toolbox talk held."})
+    a3 = post("sana.hse", "/corrective-actions", {"source_type": "HSE", "source_id": e1["id"], "owner_party": "SUBCONTRACTOR",
+         "description": "Tool lanyards mandatory at height; drop-zone barricading in the permit checklist", "due_date": day(-18)})
+    post("rohan.site", f"/corrective-actions/{a3['id']}/done", {"evidence_revision_id": tbt})
+    post("sana.hse", f"/corrective-actions/{a3['id']}/verify", {"decision": "ACCEPT"})
+    post("sana.hse", f"/hse-events/{e1['id']}/close", {})
+    e2 = post("rohan.site", f"/projects/{pid}/hse-events", {"event_type": "INCIDENT", "severity": "FIRST_AID",
+         "occurred_on": day(-18), "occurred_time": "15:05", "location": "Spool yard LD-2", "subcontract_id": sc,
+         "persons_affected": 1, "description": "Minor cut to hand while handling a bevelled pipe end without cut-resistant gloves.",
+         "immediate_action": "First aid at site clinic; gloves issued."})
+    post("sana.hse", f"/hse-events/{e2['id']}/close", {})
+    e3 = post("rohan.site", f"/projects/{pid}/hse-events", {"event_type": "INCIDENT", "severity": "FIRST_AID",
+         "occurred_on": day(-6), "occurred_time": "11:20", "location": "Fabrication yard bay 2", "subcontract_id": sc,
+         "persons_affected": 1, "description": "Grinding spark entered a worker's eye; treated at the site clinic and referred to hospital.",
+         "immediate_action": "Grinding stopped at bay 2; eye wash; worker taken to hospital."})
+    post("sana.hse", f"/hse-events/{e3['id']}/reclassify", {"event_type": "INCIDENT", "severity": "MEDICAL_TREATMENT",
+         "reason": "Hospital removed the particle and prescribed treatment: beyond first aid, so recordable."})
+    post("sana.hse", f"/hse-events/{e3['id']}/investigation", {
+        "root_cause": "Face shields were not specified in the job hazard analysis for grinding; no screen at the station.",
+        "findings": "Safety glasses alone are insufficient for grinding; three other stations have the same gap.",
+        "investigation_revision_id": doc("sana.hse", "HSE-INV-003_Investigation_Report.txt", "HSE-INV-003", "Investigation report HSE-003")})
+    post("sana.hse", "/corrective-actions", {"source_type": "HSE", "source_id": e3["id"], "owner_party": "SUBCONTRACTOR",
+         "description": "Face shields and spark screens at all grinding stations; revise the grinding JHA", "due_date": day(5)})
+    e4 = post("anita.contracts", f"/projects/{pid}/hse-events", {"event_type": "UNSAFE_CONDITION", "occurred_on": day(-1),
+         "location": "Cable trench near substation SS-1", "description": "Open cable trench about 1.2 m deep without barricade or lighting.",
+         "immediate_action": "Reported to the construction manager."})
+    post("sana.hse", "/corrective-actions", {"source_type": "HSE", "source_id": e4["id"], "owner_party": "EPC",
+         "owner_username": "rohan.site", "description": "Barricade and light the SS-1 cable trench; daily check until backfilled",
+         "due_date": day(1)})
+    for months_back, hours in ((2, 38000), (1, 52000), (0, 41000)):
+        first = date.today().replace(day=1)
+        m = first
+        for _ in range(months_back):
+            m = (m - timedelta(days=1)).replace(day=1)
+        ok(c.put(f"/api/v1/subcontracts/{sc}/manhours", headers=H("rohan.site"),
+                 json={"month": m.isoformat()[:7], "hours": hours, "source": "Gate attendance system"}))
+    ok(c.put(f"/api/v1/subcontracts/{sc3}/manhours", headers=H("rohan.site"),
+             json={"month": date.today().isoformat()[:7], "hours": 6000, "source": "Gate attendance system"}))
 
 
 def seed_payments(c, pid, sc):

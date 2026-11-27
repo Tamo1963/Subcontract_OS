@@ -66,6 +66,17 @@ PERMISSIONS: dict[str, set[str]] = {
     "payment.approve": {"contracts_approver", "finance_approver"},
     "payment.record": {"accounts"},
     "payment.read_queue": {"accounts", "finance_approver", "contracts_approver", "commercial_manager"},
+    # Quality and HSE (ADR-0011)
+    "inspection.request": {"construction_manager", "contracts_manager", "project_coordinator", "qaqc_manager"},
+    "inspection.inspect": {"qaqc_manager"},
+    "ncr.raise": {"qaqc_manager", "construction_manager"},
+    "ncr.propose": {"construction_manager", "contracts_manager"},
+    "ncr.approve": {"qaqc_manager"},
+    "hse.report": {"project_coordinator", "contracts_manager", "commercial_manager", "qaqc_manager", "hse_manager",
+                   "construction_manager", "project_controls", "legal_reviewer", "contracts_approver"},
+    "hse.manage": {"hse_manager"},
+    "action.update": {"construction_manager", "contracts_manager", "qaqc_manager", "hse_manager", "project_coordinator"},
+    "manhours.record": {"construction_manager", "project_controls", "hse_manager"},
 }
 
 

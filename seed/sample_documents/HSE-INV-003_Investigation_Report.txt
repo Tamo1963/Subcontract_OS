@@ -1,0 +1,3 @@
+Investigation report HSE-INV-003 (fictional)
+
+Eye injury from grinding spark at fabrication yard bay 2. Worker wore safety glasses but no face shield; the grinding station had no screen. Root cause: face shields not specified in the job hazard analysis for grinding. One person affected; medical treatment given; returned to work the same day.
