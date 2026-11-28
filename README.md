@@ -42,11 +42,14 @@ Main-contract document → source clause → proposed flow-down → human decisi
 | Mobilisation & enablers | Checklist generated at execution (standard + discipline pack); evidence verified by a second person, exceptions only by an approver; start of work blocked until mandatory items close; enabler register with readiness evidence, prerequisites and need-by lateness; late enabler → delay event → variation | §5.2, §6.1, WF-02 |
 | Variations | Events → variation; notice clock from the subcontract's own clause, late/missing notice held for a recorded legal decision; entitlement with clauses; server-priced items; commercial recommendation and separate approval; contract value changes only by incorporation amendment; forecast and exposure | §5.3, VAR-01/02 |
 | Closeout | Punch list (A/B/C, cleared with evidence, verified by a second person); handover dossier from template + discipline pack with independent review; completion and final certificates issued only when their gate checks pass (blocking records listed, snapshot frozen, defects period from the terms); retention released on a normal payment advice against each certificate, once; final account computed from approved records, agreed with the subcontractor's signed acceptance and closed only when everything is paid — the subcontract then closes | §5.2, §5.4, CLO-01..06 |
+| Performance scorecard | Measured only from records as of a date by a versioned scoring model: 14 metrics across schedule, quality, HSE (exposure-adjusted), commercial, coordination and closeout, each with formula, sample, records counted and exclusions; thin data is not rated; near misses never scored; reproducible; reviewed by a second person whose recommendation sits beside the score; value-weighted view of a subcontractor across projects for pre-qualification | §6.2, PF-01..05 |
 | Dashboard | Portfolio control: unresolved flow-downs, overdue / upcoming obligations, review queue, drill-down | Blueprint §11 |
 
 ![Variations](docs/screenshots/F_variations.png)
 
 ![Closeout](docs/screenshots/J_closeout.png)
+
+![Performance](docs/screenshots/K_performance.png)
 
 ### LLM-agnostic AI layer
 
@@ -141,7 +144,7 @@ Sessions, lockout, CSRF protection and the password policy are described in
 ## Tests
 
 ```bash
-python -m pytest -q        # 159 tests: acceptance IDs, variations, mobilisation, payments, quality & HSE, closeout, LLM layer, authentication, sign-in providers, directory groups, authenticator app
+python -m pytest -q        # 168 tests: acceptance IDs, variations, mobilisation, payments, quality & HSE, closeout, performance, LLM layer, authentication, sign-in providers, directory groups, authenticator app
 SCOS_TEST_DATABASE_URL=postgresql+psycopg://... python -m pytest -q   # same suite on PostgreSQL
 ```
 
@@ -168,6 +171,6 @@ docs/                  blueprint, ADRs, traceability
 1. Confirm the ADR-0001 decisions; register the company's sign-in provider and its group mappings (ADR-0005/0006); require authenticator codes for administrators (ADR-0007); backups and restore drill.
 2. OCR for scanned contracts; email and batch intake; background worker for processing jobs.
 3. pgvector semantic stage; evaluate registered models against the labelled set before assignment.
-4. Next: the subcontractor performance scorecard across projects (from the KPI definitions already in place), then daily progress reports (variations, mobilisation, payments, quality and HSE, and closeout done — ADR-0008 to 0012).
+4. Phase 4–5 modules are complete (variations, mobilisation, payments, quality and HSE, closeout, performance — ADR-0008 to 0013). Remaining roadmap items: daily progress reports, scheduled month-end scorecards, performance-security (bank guarantee) tracking, and a subcontractor portal (Release 2).
 
 Licensed under GPL-3.0 (see `LICENSE`).

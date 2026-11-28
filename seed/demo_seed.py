@@ -274,6 +274,23 @@ def seed_sc4(c, pid, mcid, deccan_id, enablers):
     ok(c.post(f"/api/v1/subcontracts/{sid}/transitions", headers=H("anita.contracts"), json={"target": "EXECUTED"}))
     mobilise(c, pid, sid, "MOB-SC-101-04", enablers, complete=True)
     ok(c.post(f"/api/v1/subcontracts/{sid}/transitions", headers=H("anita.contracts"), json={"target": "ACTIVE"}))
+    m0 = date.today().replace(day=1)
+    for back in range(5, 1, -1):                                    # four months of work, ~64,000 man-hours
+        mm = m0
+        for _ in range(back):
+            mm = (mm - timedelta(days=1)).replace(day=1)
+        ok(c.put(f"/api/v1/subcontracts/{sid}/manhours", headers=H("rohan.site"),
+                 json={"month": mm.isoformat()[:7], "hours": 16000, "source": "Gate attendance system"}))
+    irr = _registered(c, pid, "arjun.qaqc", "IRR-SC-101-04_Inspection_Reports.txt", "IRR-SC-101-04",
+                      "Inspection reports: fencing, cabin plinths, yard compaction", sid, party="EPC_CONTRACTOR")
+    for n, (act, ref) in enumerate((("Fence post foundations and alignment", "1.01"),
+                                    ("Cabin plinth concrete and levels", "2.01"),
+                                    ("Laydown yard compaction test", "3.01"))):
+        ir = ok(c.post(f"/api/v1/subcontracts/{sid}/inspection-requests", headers=H("rohan.site"), json={
+            "itp_reference": f"ITP-CIV-004 step {n + 3}", "inspection_point": "WITNESS", "activity": act,
+            "location": "Site facilities area", "boq_ref": ref, "requested_for": day(-140 + 10 * n)}))
+        ok(c.post(f"/api/v1/inspection-requests/{ir['id']}/result", headers=H("arjun.qaqc"), json={
+            "result": "ACCEPTED", "inspected_on": day(-140 + 10 * n), "report_revision_id": irr}))
 
     ok(c.put(f"/api/v1/subcontracts/{sid}/payment-terms", headers=H("kabir.commercial"), json={
         "retention_percent": "5", "advance_amount": "0", "gst_percent": "18", "tds_percent": "2",
@@ -310,7 +327,7 @@ def seed_sc4(c, pid, mcid, deccan_id, enablers):
     for cat, desc in (("A", "Fence gate G2 latch and padlock hasp missing"), ("B", "Cabin 4 door closer defective"),
                       ("C", "Touch-up painting of fence posts at the north boundary")):
         p = ok(c.post(f"/api/v1/subcontracts/{sid}/punch-items", headers=H("arjun.qaqc"), json={
-            "category": cat, "description": desc, "location": "Site perimeter / office area"}))
+            "category": cat, "description": desc, "location": "Site perimeter / office area", "target_date": day(0)}))
         ok(c.post(f"/api/v1/punch-items/{p['id']}/clear", headers=H("rohan.site"), json={"evidence_revision_id": wd}))
         ok(c.post(f"/api/v1/punch-items/{p['id']}/verify", headers=H("arjun.qaqc"), json={"decision": "ACCEPT"}))
     ok(c.post(f"/api/v1/subcontracts/{sid}/dossier/generate", headers=H("priya.coord")))
@@ -341,6 +358,29 @@ def seed_sc4(c, pid, mcid, deccan_id, enablers):
     ok(c.post(f"/api/v1/final-accounts/{fa['id']}/agree", headers=H("meera.approver"), json={
         "decision": "AGREE", "acceptance_revision_id": acc, "comment": "Agreed with the subcontractor."}))
     return sc
+
+
+def seed_performance(c, pid, sc1, sc3, sc4):
+    """Scorecards (ADR-0013): SC-101-01 a month ago (reviewed) and today (awaiting review); SC-101-04 reviewed;
+    SC-101-03 has too little data to be rated."""
+    H = lambda u: {"X-User": u}   # noqa: E731
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    gen = lambda sid, asof: ok(c.post(f"/api/v1/subcontracts/{sid}/scorecards", headers=H("priya.coord"),  # noqa: E731
+                                      json={"period_end": asof}))
+    old = gen(sc1, day(-30))
+    ok(c.post(f"/api/v1/scorecards/{old['id']}/review", headers=H("meera.approver"), json={
+        "recommendation": "CONDITIONAL",
+        "commentary": "Too little recorded by this date to rate the subcontract: only the HSE dimension has enough "
+                      "exposure. Kept as the baseline; review again at the next month end.",
+        "context_notes": {"QUALITY": "Piping targets applied (radiography-heavy scope)."}}))
+    gen(sc1, day(0))
+    gen(sc3, day(0))
+    s4 = gen(sc4, day(0))
+    ok(c.post(f"/api/v1/scorecards/{s4['id']}/review", headers=H("meera.approver"), json={
+        "recommendation": {"A": "PREFERRED", "B": "ACCEPTABLE"}.get(s4["rating"], "CONDITIONAL"),
+        "commentary": "Temporary facilities delivered, inspected first time and handed over with a complete dossier. "
+                      "Small scope: schedule and commercial dimensions have too few records to score, as shown.",
+        "context_notes": {"HSE": "No recordable injuries over about 64,000 man-hours."}}))
 
 
 def run(c):
@@ -460,6 +500,7 @@ def run(c):
     seed_assurance(c, pid, sc1["id"], sc3["id"])
     seed_closeout_sc1(c, pid, sc1["id"])
     sc4 = seed_sc4(c, pid, mcid, deccan["id"], enablers)
+    seed_performance(c, pid, sc1["id"], sc3["id"], sc4["id"])
 
     # Subcontract SC-101-02 (civil): stuck at the release gate --------------
     sc2 = ok(c.post("/api/v1/subcontracts", headers=H("anita.contracts"), json={

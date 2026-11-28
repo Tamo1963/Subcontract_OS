@@ -83,3 +83,8 @@
 | CLO-04 | Retention released on a payment advice against an issued certificate, once per certificate, no GST/TDS, recalculation reconciles | `test_CLO04_*` | ✅ |
 | CLO-05 | Final certificate waits for the end of the defects period and every punch item, NCR, action, HSE event and dossier record | `test_CLO05_*` | ✅ |
 | CLO-06 | Final account agreed by another person with the subcontractor's signed acceptance (statement frozen); closes — and closes the subcontract — only when retention is released and everything is paid | `test_CLO06_*`, browser run step 26 | ✅ |
+| PF-01 | Every scorecard metric states formula, source, exclusions, sample and the records counted; discipline targets from configuration; near misses never scored | `test_PF01_*` | ✅ |
+| PF-02 | Scorecard reproduces from records with the stored model; later changes reported and explained, stored card unchanged; as-of dates respected | `test_PF02_*`, browser run step 27 | ✅ |
+| PF-03 | Thin data gives no rating and no headline score | `test_PF03_*` | ✅ |
+| PF-04 | Review by someone other than the generator; departure from the measured rating justified and flagged; score never changed by review | `test_PF04_*`, browser run step 27 | ✅ |
+| PF-05 | Cross-project view uses reviewed scorecards, value-weighted; enterprise roles see all projects, others only their own | `test_PF05_*`, `test_project_scorecard_list` | ✅ |

@@ -88,6 +88,10 @@ PERMISSIONS: dict[str, set[str]] = {
     "final_account.prepare": {"commercial_manager"},
     "final_account.agree": {"contracts_approver"},
     "final_account.close": {"commercial_manager", "contracts_manager"},
+    # Performance scorecard (ADR-0013)
+    "scorecard.generate": {"project_coordinator", "contracts_manager"},
+    "scorecard.review": {"contracts_approver", "project_coordinator"},
+    "scorecard.enterprise": {"registry_manager", "contracts_approver"},
 }
 
 

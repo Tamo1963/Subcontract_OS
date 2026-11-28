@@ -182,7 +182,7 @@ def test_reclassification_keeps_history_and_downgrades_are_counted(client, world
     assert [x["severity"] for x in full["classification_history"]] == ["FIRST_AID", "MEDICAL_TREATMENT"]
     assert full["recordable"] is True and full["investigation_report"]["document_number"] == "HSE-INV-003"
     before = kpi(h["kpis"], "Recordable injury rate (TRIR)")
-    assert before["numerator"] == 1 and before["denominator"] == 137000
+    assert before["numerator"] == 1 and before["denominator"] == 201000   # SC-101-01 131,000 + SC-101-03 6,000 + SC-101-04 64,000
     assert call(client, "post", SANA, f"/hse-events/{e3['id']}/reclassify",
                 json={"event_type": "INCIDENT", "severity": "FIRST_AID", "reason": "short"}).status_code == 422
     ok(call(client, "post", "priya.coord", f"/projects/{pid}/members",

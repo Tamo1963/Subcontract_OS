@@ -114,3 +114,6 @@ tr.tot td{border-top:2px solid var(--ink-2)}
   .grid>*,.card{min-width:0} .card{overflow-x:auto} .row{flex-wrap:wrap}
   .notice,.card p{overflow-wrap:anywhere} h1{font-size:22px}
 }
+
+.sbar{display:inline-block;width:150px;height:8px;background:var(--line-2);border-radius:4px;vertical-align:middle;margin-right:8px;overflow:hidden}.sbar>div{height:100%;border-radius:4px}
+@media (max-width:700px){.sbar{width:90px}}

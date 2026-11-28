@@ -926,6 +926,36 @@ class FinalAccount(Base):
     comment: Mapped[str] = mapped_column(Text, default="")
 
 # ---------------------------------------------------------------- governance
+# ---------------------------------------------------------------- performance scorecard (ADR-0013)
+class PerformanceScorecard(Base):
+    """A reproducible measurement of one subcontract's performance as of a date. The computed part (metrics,
+    dimension scores, overall score, rating) is never edited; the reviewer's judgement is stored separately."""
+    __tablename__ = "performance_scorecards"
+    __table_args__ = (UniqueConstraint("subcontract_id", "period_end"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    subcontractor_id: Mapped[str] = mapped_column(ForeignKey("registry_subcontractors.id"), index=True)
+    scorecard_number: Mapped[str] = mapped_column(String(40))
+    period_end: Mapped[str] = mapped_column(String(10))
+    model_version: Mapped[str] = mapped_column(String(20))
+    model: Mapped[dict] = mapped_column(JSON)                         # weights, targets and minimum samples used
+    context: Mapped[dict] = mapped_column(JSON)                       # discipline, value, man-hours, stage
+    metrics: Mapped[list] = mapped_column(JSON)
+    dimensions: Mapped[list] = mapped_column(JSON)
+    overall_score: Mapped[Decimal | None] = mapped_column(Numeric(5, 1), nullable=True)
+    coverage_percent: Mapped[Decimal] = mapped_column(Numeric(5, 1))
+    rating: Mapped[str] = mapped_column(String(20))                   # A | B | C | D | INSUFFICIENT_DATA
+    status: Mapped[str] = mapped_column(String(20), default="GENERATED")   # GENERATED | REVIEWED
+    generated_by: Mapped[str] = mapped_column(String(36))
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    recommendation: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    commentary: Mapped[str] = mapped_column(Text, default="")
+    context_notes: Mapped[dict] = mapped_column(JSON, default=dict)  # dimension -> reviewer's context note
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AuditEvent(Base):
     """Append-only business-event ledger."""
     __tablename__ = "audit_events"
