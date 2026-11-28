@@ -77,3 +77,9 @@
 | QA-03 | Major NCR holds payment for its BOQ item until closed; traceable | `test_major_ncr_holds_payment_until_closed` | ✅ |
 | HSE-01 | Anyone can report; severity rules; never deleted; reclassification keeps history, downgrades counted and not by the reporter | `test_anyone_can_report_*`, `test_reclassification_*` | ✅ |
 | HSE-02 | Investigation and verified actions before closing; exposure-adjusted rates with stated definitions | `test_closing_hse_events_*`, `test_manhours_kpi_definitions_and_access` | ✅ |
+| CLO-01 | Punch item closes only when a second person verifies it against evidence; void needs a reason; never deleted | `test_CLO01_*` | ✅ |
+| CLO-02 | Handover dossier from template + discipline pack; reviewed by its reviewer role, not the submitter; mandatory records cannot be waived | `test_CLO02_*` | ✅ |
+| CLO-03 | Completion certificate only when its gate passes (blocking records listed); issued by someone other than the proposer; gate frozen; defects period starts | `test_CLO03_*` | ✅ |
+| CLO-04 | Retention released on a payment advice against an issued certificate, once per certificate, no GST/TDS, recalculation reconciles | `test_CLO04_*` | ✅ |
+| CLO-05 | Final certificate waits for the end of the defects period and every punch item, NCR, action, HSE event and dossier record | `test_CLO05_*` | ✅ |
+| CLO-06 | Final account agreed by another person with the subcontractor's signed acceptance (statement frozen); closes — and closes the subcontract — only when retention is released and everything is paid | `test_CLO06_*`, browser run step 26 | ✅ |

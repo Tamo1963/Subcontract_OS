@@ -99,6 +99,18 @@ table.items input,table.items select{width:100%;padding:5px 6px;font-size:13px}
 .ladder2{margin:10px 0} td.r,th.r{text-align:right}
 td.mono,td.r,.ladder2 td{white-space:nowrap}
 .kpi .v.money{font-size:21px;line-height:34px}
-.bad-text{color:var(--high)}
+.bad-text{color:var(--high)} .ok-text{color:var(--low);font-weight:700}
+table.checks td{border-bottom:1px solid var(--line-2);padding:5px 6px;vertical-align:top}
 button[disabled]{opacity:.5;cursor:not-allowed}
 tr.tot td{border-top:2px solid var(--ink-2)}
+@media (max-width:700px){
+  .top{flex-wrap:wrap;gap:8px;padding:10px 16px}
+  .top .ctx,.top .ctx label,.top select#project{width:100%;min-width:0}
+  .top .row{width:100%;flex-wrap:wrap;gap:6px} .top .who{flex-basis:100%}
+  main,.main{padding-left:16px;padding-right:16px}
+  .grid{grid-template-columns:1fr !important} .g5{grid-template-columns:1fr 1fr !important}
+  table{display:block;overflow-x:auto;max-width:100%}
+  .modal-card{width:calc(100vw - 32px);max-width:none}
+  .grid>*,.card{min-width:0} .card{overflow-x:auto} .row{flex-wrap:wrap}
+  .notice,.card p{overflow-wrap:anywhere} h1{font-size:22px}
+}

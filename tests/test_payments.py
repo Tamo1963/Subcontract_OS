@@ -199,7 +199,8 @@ def test_accounts_records_payment_with_receipt(client, world):
     pa3 = advice(client, world, "PA-003")
     net = Decimal(pa3["net_payable"])
     q = ok(call(client, "get", LATA, "/payment-advices"))
-    assert [a["number"] for a in q["advices"]] == ["PA-003"] and "record_payment" in q["advices"][0]["actions"]
+    mine = [a for a in q["advices"] if a["id"] == pa3["id"]]           # SC-101-04's retention release is also queued
+    assert len(q["advices"]) == 2 and len(mine) == 1 and "record_payment" in mine[0]["actions"]
     assert pay(client, pa3["id"], str(net + 1), "UTR-PA3-01").json()["error"]["code"] == "AMOUNT_EXCEEDS_BALANCE"
     assert pay(client, pa3["id"], "1000", "UTR-PA3-01", paid_on=day(1)).json()["error"]["code"] == "FUTURE_DATE"
     assert pay(client, pa3["id"], "1000", "UTR-PA3-01", paid_on=day(-40)).json()["error"]["code"] == "BEFORE_APPROVAL"

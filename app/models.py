@@ -602,6 +602,8 @@ class PaymentTerms(Base):
     gst_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal("0"))
     tds_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal("0"))
     payment_due_days: Mapped[int] = mapped_column(Integer, default=30)
+    retention_release_on_completion_percent: Mapped[Decimal] = mapped_column(Numeric(7, 4), default=Decimal("50"))
+    defects_liability_months: Mapped[int] = mapped_column(Integer, default=12)
     source_reference: Mapped[str] = mapped_column(String(300), default="")      # e.g. "SC-101-01 cl. 14, Schedule 3"
     version: Mapped[int] = mapped_column(Integer, default=1)
     set_by: Mapped[str] = mapped_column(String(36))
@@ -831,6 +833,97 @@ class ManHours(Base):
     source: Mapped[str] = mapped_column(String(200), default="")
     recorded_by: Mapped[str] = mapped_column(String(36))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+# ---------------------------------------------------------------- closeout (ADR-0012)
+class PunchItem(Base):
+    """Outstanding work or defect found at walk-down. Category A blocks completion, B blocks the final
+    certificate, C is minor but must still be cleared or carried with a recorded reason before closeout."""
+    __tablename__ = "closeout_punch_items"
+    __table_args__ = (UniqueConstraint("subcontract_id", "punch_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    punch_number: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str] = mapped_column(String(1))                 # A | B | C
+    description: Mapped[str] = mapped_column(Text)
+    location: Mapped[str] = mapped_column(String(200), default="")
+    system_reference: Mapped[str] = mapped_column(String(100), default="")   # test pack / system / line
+    raised_by: Mapped[str] = mapped_column(String(36))
+    raised_on: Mapped[str] = mapped_column(String(10))
+    target_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN")  # OPEN | CLEARED | VERIFIED | VOID
+    cleared_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    cleared_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    evidence_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    verified_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    verified_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    comment: Mapped[str] = mapped_column(Text, default="")
+
+
+class DossierItem(Base):
+    """One required record in the handover dossier (as-builts, test packs, certificates, warranties, manuals)."""
+    __tablename__ = "closeout_dossier_items"
+    __table_args__ = (UniqueConstraint("subcontract_id", "item_code"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    item_code: Mapped[str] = mapped_column(String(20))
+    line_no: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(300))
+    required_for: Mapped[str] = mapped_column(String(12))            # COMPLETION | FINAL
+    mandatory: Mapped[bool] = mapped_column(Boolean, default=True)
+    reviewer_roles: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="MISSING")  # MISSING | SUBMITTED | ACCEPTED | REJECTED | NOT_APPLICABLE
+    evidence_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    submitted_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comment: Mapped[str] = mapped_column(Text, default="")
+
+
+class CloseoutCertificate(Base):
+    """COMPLETION (taking-over / mechanical completion) starts the defects liability period; FINAL (end of the
+    defects period) confirms all defects made good. Each is issued by an approver other than its preparer, with
+    the signed certificate as evidence and a snapshot of the gate checks at the moment of issue."""
+    __tablename__ = "closeout_certificates"
+    __table_args__ = (UniqueConstraint("subcontract_id", "kind"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))                    # COMPLETION | FINAL
+    certificate_number: Mapped[str] = mapped_column(String(30))
+    effective_date: Mapped[str] = mapped_column(String(10))
+    defects_period_ends: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="PROPOSED")   # PROPOSED | ISSUED | REJECTED
+    evidence_revision_id: Mapped[str] = mapped_column(ForeignKey("documents_revisions.id"))
+    remarks: Mapped[str] = mapped_column(Text, default="")
+    gate_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    proposed_by: Mapped[str] = mapped_column(String(36))
+    proposed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    decided_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_comment: Mapped[str] = mapped_column(Text, default="")
+
+
+class FinalAccount(Base):
+    """The agreed financial close of a subcontract. The statement is computed from approved records; it is
+    frozen when the final account is agreed, with the subcontractor's signed acceptance as evidence."""
+    __tablename__ = "closeout_final_accounts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects_projects.id"), index=True)
+    subcontract_id: Mapped[str] = mapped_column(ForeignKey("contracts_subcontracts.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT")      # DRAFT | SUBMITTED | AGREED | CLOSED
+    statement: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    acceptance_revision_id: Mapped[str | None] = mapped_column(ForeignKey("documents_revisions.id"), nullable=True)
+    prepared_by: Mapped[str] = mapped_column(String(36))
+    prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    agreed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comment: Mapped[str] = mapped_column(Text, default="")
 
 # ---------------------------------------------------------------- governance
 class AuditEvent(Base):

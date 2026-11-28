@@ -77,6 +77,17 @@ PERMISSIONS: dict[str, set[str]] = {
     "hse.manage": {"hse_manager"},
     "action.update": {"construction_manager", "contracts_manager", "qaqc_manager", "hse_manager", "project_coordinator"},
     "manhours.record": {"construction_manager", "project_controls", "hse_manager"},
+    # Closeout (ADR-0012)
+    "punch.raise": {"construction_manager", "qaqc_manager", "project_coordinator", "contracts_manager"},
+    "punch.clear": {"construction_manager", "project_coordinator"},
+    "punch.verify": {"qaqc_manager", "construction_manager"},
+    "dossier.manage": {"contracts_manager", "project_coordinator", "qaqc_manager", "construction_manager",
+                       "hse_manager"},
+    "closeout.propose": {"contracts_manager", "construction_manager"},
+    "closeout.issue": {"contracts_approver"},
+    "final_account.prepare": {"commercial_manager"},
+    "final_account.agree": {"contracts_approver"},
+    "final_account.close": {"commercial_manager", "contracts_manager"},
 }
 
 

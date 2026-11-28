@@ -262,6 +262,9 @@ VIEWS.dashboard = async () => {
   ${d.assurance ? `<div class="card"><div class="row"><h2>Quality &amp; HSE</h2><span class="spacer"></span><a class="small" id="dash-qa">Open →</a></div>
     <p>${d.assurance.inspections_pending} inspection(s) pending · ${d.assurance.ncrs_open} open NCR(s) (${d.assurance.ncrs_major_open} major) · ${d.assurance.recordables} recordable injur${d.assurance.recordables === 1 ? "y" : "ies"} · ${d.assurance.near_misses} near miss(es) · ${d.assurance.awaiting_investigation} awaiting investigation · actions open ${d.assurance.actions_open}${d.assurance.actions_overdue ? ` (${pill(d.assurance.actions_overdue + " OVERDUE", "bad")})` : ""}</p>
     ${d.assurance.payment_holds.length ? `<table><tr><th>NCR holding payment</th><th>Subcontract · BOQ</th><th>Age</th></tr>${d.assurance.payment_holds.map(h => `<tr class="click" data-dqa="${h.id}"><td><span class="mono">${esc(h.number)}</span> ${esc(h.title)}</td><td class="small"><span class="mono">${esc(h.subcontract_number)}</span> · ${esc(h.boq_ref)}</td><td class="mono small">${h.age_days} d</td></tr>`).join("")}</table>` : ""}</div>` : ""}
+  ${d.closeout && d.closeout.subcontracts.length ? `<div class="card"><div class="row"><h2>Closeout</h2><span class="spacer"></span><a class="small" id="dash-co">Open →</a></div>
+    <p>${d.closeout.certificates_awaiting_issue} certificate(s) awaiting issue · ${d.closeout.closed} subcontract(s) closed</p>
+    <table><tr><th>Subcontract</th><th>Stage</th><th>Punch A</th><th class="r">Retention balance</th><th>Final account</th></tr>${d.closeout.subcontracts.map(x => `<tr class="click" data-dco="${x.id}"><td class="mono">${esc(x.subcontract_number)}</td><td>${cp(x.stage)}</td><td class="mono">${x.punch_a_open}</td><td class="mono r">${inr(x.retention_balance)}</td><td>${cp(x.final_account)}</td></tr>`).join("")}</table></div>` : ""}
   ${d.payments ? `<div class="card"><div class="row"><h2>Payments</h2><span class="spacer"></span><a class="small" id="dash-pay">Open →</a></div>
     <p>${d.payments.measurements_to_verify} measurement(s) to verify · ${d.payments.awaiting_approval} advice(s) awaiting approval (<b class="mono">${inr(d.payments.awaiting_approval_amount)}</b>) · with accounts <b class="mono">${inr(d.payments.with_accounts_amount)}</b>${d.payments.overdue.length ? ` · ${pill(d.payments.overdue.length + " OVERDUE", "bad")}` : ""}</p>
     ${d.payments.positions.length ? `<table><tr><th>Subcontract</th><th class="r">Certified</th><th class="r">Paid</th><th class="r">Retention held</th></tr>${d.payments.positions.map(x => `<tr><td class="mono">${esc(x.subcontract_number)}</td><td class="mono r">${inr(x.work_certified)} <span class="small muted">${x.certified_percent_of_value}%</span></td><td class="mono r">${inr(x.paid)}</td><td class="mono r">${inr(x.retention_held)}</td></tr>`).join("")}</table>` : ""}</div>` : ""}
@@ -281,6 +284,8 @@ VIEWS.dashboard = async () => {
     $("#dash-mob") && ($("#dash-mob").onclick = () => go("mobilisation"));
     $("#dash-pay") && ($("#dash-pay").onclick = () => go("payments"));
     $("#dash-qa") && ($("#dash-qa").onclick = () => go("assurance"));
+    $("#dash-co") && ($("#dash-co").onclick = () => go("closeout"));
+    document.querySelectorAll("[data-dco]").forEach(r => r.onclick = () => { S.cosub = r.dataset.dco; go("closeout"); });
     document.querySelectorAll("[data-dqa]").forEach(r => r.onclick = () => go("assurance", { ncr: r.dataset.dqa }));
     document.querySelectorAll("[data-dmob]").forEach(r => r.onclick = () => go("mobilisation", { mtab: "enablers", en: r.dataset.dmob }));
     document.querySelectorAll("[data-dvar]").forEach(r => r.onclick = () => go("variations", { vo: r.dataset.dvar, vsub: null }));
@@ -1290,5 +1295,118 @@ function bindIdp(idp) {
   document.querySelectorAll("[data-iddel]").forEach(b => b.onclick = async () => { if (!confirm("Remove this provider and unlink every account linked to it?")) return;
     try { await api(`/api/v1/auth/identity-providers/${b.dataset.iddel}`, { method: "DELETE" }); toast("Removed"); render(); } catch (e) {} });
 }
+
+// ---------------------------------------------------------------- closeout (ADR-0012)
+const CO_CLS = { OPEN: "warn", CLEARED: "info", VERIFIED: "ok", VOID: "", MISSING: "bad", SUBMITTED: "info", ACCEPTED: "ok",
+  REJECTED: "bad", NOT_APPLICABLE: "", PROPOSED: "warn", ISSUED: "ok", DRAFT: "info", AGREED: "ok", CLOSED: "ok", NOT_STARTED: "",
+  EXECUTION: "info", DEFECTS_PERIOD: "warn", FINAL_CERTIFIED: "ok", FINAL_ACCOUNT_AGREED: "ok", A: "bad", B: "warn", C: "" };
+const cp = (x) => pill(String(x).replaceAll("_", " "), CO_CLS[x] ?? "");
+const STAGES = [["EXECUTION", "Execution & punch"], ["DEFECTS_PERIOD", "Completion certified · defects period"],
+  ["FINAL_CERTIFIED", "Final certificate"], ["FINAL_ACCOUNT_AGREED", "Final account agreed"], ["CLOSED", "Closed"]];
+const coRevSel = (id) => `<select id="${id}">${S.corevs.map(x => `<option value="${x.id}">${esc(x.label)}</option>`).join("")}</select>`;
+const checkList = (checks) => `<table class="checks">${checks.map(c => `<tr><td style="width:22px">${c.ok ? `<span class="ok-text">✓</span>` : `<span class="bad-text">✗</span>`}</td>
+  <td class="small">${esc(c.label)}<div class="muted">${esc(c.detail)}${c.items.length ? ": " + c.items.map(i => `<span class="mono">${esc(i)}</span>`).join(", ") : ""}</div></td></tr>`).join("")}</table>`;
+
+VIEWS.closeout = async () => {
+  const port = await api(`/api/v1/projects/${S.project}/closeout`);
+  if (!port.subcontracts.length) return `<h1>Closeout</h1><div class="card"><p class="muted">No executed subcontracts yet.</p></div>`;
+  if (!S.cosub || !port.subcontracts.find(s => s.id === S.cosub)) S.cosub = port.subcontracts[0].id;
+  const [v, docs] = await Promise.all([api(`/api/v1/subcontracts/${S.cosub}/closeout`), api(`/api/v1/projects/${S.project}/documents`)]);
+  S.corevs = docs.flatMap(d => d.revisions.map(x => ({ id: x.id, label: `${d.document_number} rev ${x.revision} — ${d.title}` })));
+  const si = STAGES.findIndex(s => s[0] === v.stage);
+  const fa = v.final_account, st = fa.statement, r = v.retention;
+  const cert = (k) => v.certificates[k];
+  const certCard = (k, title) => { const c = cert(k), g = v.gates[k];
+    return `<div class="card"><div class="row"><h2>${title}</h2><span class="spacer"></span>${c ? cp(c.status) : pill("NOT PROPOSED")}</div>
+      ${c ? `<p class="small"><span class="mono">${esc(c.number)}</span> effective ${esc(c.effective_date)}${c.defects_period_ends ? ` · defects period ends <b>${esc(c.defects_period_ends)}</b>` : ""} · proposed by ${esc(c.proposed_by)}${c.decided_by ? ` · ${c.status === "ISSUED" ? "issued" : "decided"} by <b>${esc(c.decided_by)}</b>` : ""}${c.evidence ? ` · <span class="mono">${esc(c.evidence.document_number)}</span>` : ""}</p>${c.decision_comment ? `<p class="small muted">${esc(c.decision_comment)}</p>` : ""}` : ""}
+      ${c?.status === "ISSUED" && c.gate_snapshot ? `<details class="small"><summary>Gate checks frozen at issue (${esc(c.gate_snapshot.checked_at.slice(0, 16).replace("T", " "))})</summary>${checkList(c.gate_snapshot.checks)}</details>` : checkList(g)}
+      <div class="row">${(!c || c.status === "REJECTED") && v.can.propose ? `<button class="primary" data-cprop="${k}" ${g.every(x => x.ok) ? "" : "disabled title='Gate checks not met'"}>Propose ${k.toLowerCase()} certificate</button>` : ""}
+        ${c?.can?.decide ? `<button class="primary" data-cdec="${c.id}" data-d="ISSUE">Issue</button><button data-cdec="${c.id}" data-d="REJECT">Reject</button>` : ""}</div></div>`; };
+  const P = v.punch;
+  return `<h1>Closeout</h1><p class="sub">Punch list, handover dossier, completion and final certificates, retention release and the final account. Every step is checked against the records, a second person verifies or issues, and the subcontract closes only when nothing is left to pay.</p>
+  <div class="card"><table><tr><th>Subcontract</th><th>Stage</th><th>Punch open (A)</th><th>Dossier</th><th>Defects period ends</th><th class="r">Retention balance</th><th>Final account</th></tr>
+    ${port.subcontracts.map(s => `<tr class="click" data-cosub="${s.id}" style="${s.id === S.cosub ? "background:#f2f9f9" : ""}"><td class="mono">${esc(s.number)}</td><td>${cp(s.stage)}</td>
+      <td class="mono">${s.punch_open} (${s.punch_a_open})</td><td class="mono">${esc(s.dossier)}</td><td class="mono small">${esc(s.defects_period_ends || "—")}</td>
+      <td class="mono r">${inr(s.retention_balance)}</td><td>${cp(s.final_account)}</td></tr>`).join("")}</table></div>
+  <div class="stepper" style="margin:0 0 14px">${STAGES.map((s, i) => `<span class="step ${i < si ? "done" : i === si ? "cur" : ""}">${esc(s[1])}</span>`).join("")}</div>
+  <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><div>
+    <div class="card"><div class="row"><h2>Punch list · ${esc(v.subcontract.number)}</h2><span class="spacer"></span>${v.can.raise_punch ? `<button id="pu-new">+ Punch item</button>` : ""}</div>
+      <p class="small muted">${["A", "B", "C"].map(c => `${cp(c)} ${P.summary[c].open} open of ${P.summary[c].total} — ${esc(P.categories[c])}`).join("<br>")}</p>
+      ${P.items.length ? `<table><tr><th>No.</th><th>Item</th><th>Status</th><th></th></tr>${P.items.map(p => `<tr><td class="mono">${esc(p.number)} ${cp(p.category)}</td>
+        <td class="small">${esc(p.description)}<div class="muted">${esc(p.location)}${p.system_reference ? " · " + esc(p.system_reference) : ""}${p.target_date ? ` · target <span class="${p.overdue ? "bad-text" : ""}">${esc(p.target_date)}</span>` : ""}${p.cleared_by ? ` · cleared by ${esc(p.cleared_by)}` : ""}${p.verified_by ? ` · verified by ${esc(p.verified_by)}` : ""}${p.evidence ? ` · <span class="mono">${esc(p.evidence.document_number)}</span>` : ""}</div>${p.comment ? `<div class="muted">${esc(p.comment)}</div>` : ""}</td>
+        <td>${cp(p.status)}</td><td class="row" style="flex-wrap:nowrap">${p.can.clear ? `<button data-puclr="${p.id}">Cleared</button>` : ""}${p.can.verify ? `<button class="primary" data-puver="${p.id}" data-d="ACCEPT">Verify</button><button data-puver="${p.id}" data-d="REJECT">Return</button>` : ""}${p.can.void ? `<button data-puvoid="${p.id}">Void</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="small muted">No punch items.</p>`}</div>
+    <div class="card"><div class="row"><h2>Handover dossier</h2><span class="spacer"></span><span class="small muted">${v.dossier.accepted} of ${v.dossier.total} accepted / not applicable</span>${!v.dossier.total && v.can.generate_dossier ? `<button class="primary" id="do-gen">Generate register</button>` : ""}</div>
+      ${v.dossier.items.length ? `<table><tr><th>Record</th><th>For</th><th>Status</th><th></th></tr>${v.dossier.items.map(d => `<tr><td class="small"><span class="mono">${esc(d.code)}</span> ${esc(d.title)}${d.mandatory ? "" : ` <span class="muted">(if in scope)</span>`}<div class="muted">reviewed by ${esc(d.reviewer_roles.map(x => x.replace("_", " ")).join(" / "))}${d.evidence ? ` · <span class="mono">${esc(d.evidence.document_number)}</span>` : ""}${d.reviewed_by ? ` · ${esc(d.reviewed_by)}` : ""}</div>${d.comment ? `<div class="muted">${esc(d.comment)}</div>` : ""}</td>
+        <td class="small" style="white-space:nowrap">${esc(d.required_for.toLowerCase())}</td><td>${cp(d.status)}</td><td class="row" style="flex-wrap:nowrap">${d.can.submit ? `<button data-dosub="${d.id}">Submit</button>` : ""}${d.can.review ? `<button class="primary" data-dorev="${d.id}" data-d="ACCEPT">Accept</button><button data-dorev="${d.id}" data-d="REJECT">Reject</button>` : ""}${!d.mandatory && d.can.submit ? `<button data-dona="${d.id}">N/A</button>` : ""}</td></tr>`).join("")}</table>` : `<p class="small muted">The register is generated from the standard handover list plus the ${esc(v.subcontract.discipline.toLowerCase())} pack.</p>`}</div>
+  </div><div>
+    ${certCard("COMPLETION", "Completion certificate")}
+    <div class="card"><div class="row"><h2>Retention</h2><span class="spacer"></span>${r.terms ? `<span class="small muted">${esc(+r.terms.retention_percent)}% · ${esc(+r.terms.release_on_completion_percent)}% released at completion · ${r.terms.defects_liability_months}-month defects period · ${esc(r.terms.source_reference)}</span>` : `<span class="small bad-text">payment terms not set</span>`}</div>
+      <table class="small"><tr><td>Held (approved advices)</td><td class="mono r">${inr(r.held)}</td></tr><tr><td>Released (approved advices)</td><td class="mono r">${inr(r.released_approved)}</td></tr><tr><td><b>Balance held</b></td><td class="mono r"><b>${inr(r.balance)}</b></td></tr></table>
+      <p class="small muted">Released on a normal payment advice citing the issued certificate: approver → accounts → receipt. A release carries no retention, GST or TDS (already applied when the work was certified) and can be advised only once per certificate.</p>
+      <div class="row">${["COMPLETION", "FINAL"].map(k => cert(k)?.status === "ISSUED" ? (r.released_against.includes(k) ? `<span class="small">${pill("RELEASED", "ok")} against ${esc(cert(k).number)}</span>` : (v.can.release ? `<button class="primary" data-rel="${cert(k).id}">Prepare release against ${esc(cert(k).number)}</button>` : `<span class="small muted">${esc(cert(k).number)}: release not yet advised</span>`)) : "").join(" ")}</div></div>
+    ${certCard("FINAL", "Final certificate (end of defects period)")}
+    <div class="card"><div class="row"><h2>Final account</h2><span class="spacer"></span>${cp(fa.status)}${fa.frozen ? ` <span class="small muted">frozen ${esc((st.frozen_at || "").slice(0, 10))}</span>` : ""}</div>
+      <table class="small"><tr><td>Original value</td><td class="mono r">${inr(st.original_value)}</td></tr><tr><td>Current value (after amendments)</td><td class="mono r">${inr(st.current_value)}</td></tr>
+        <tr><td>Work certified</td><td class="mono r">${inr(st.work_certified)}</td></tr><tr><td>Difference to current value</td><td class="mono r">${inr(st.difference_to_current_value)}</td></tr>
+        <tr><td>Deductions</td><td class="mono r">${inr(st.deductions)}</td></tr><tr><td>Advance paid / recovered</td><td class="mono r">${inr(st.advance_paid)} / ${inr(st.advance_recovered)}</td></tr>
+        <tr><td>Retention held / released</td><td class="mono r">${inr(st.retention_held)} / ${inr(st.retention_released)}</td></tr><tr><td>GST / TDS</td><td class="mono r">${inr(st.gst)} / ${inr(st.tds)}</td></tr>
+        <tr><td><b>Net approved</b></td><td class="mono r"><b>${inr(st.net_approved)}</b></td></tr><tr><td>Paid</td><td class="mono r">${inr(st.paid)}</td></tr><tr><td>With accounts</td><td class="mono r">${inr(st.with_accounts)}</td></tr></table>
+      <p class="small muted">${esc(st.formula)}</p>${fa.acceptance ? `<p class="small">Subcontractor's acceptance <span class="mono">${esc(fa.acceptance.document_number)}</span> · agreed by <b>${esc(fa.agreed_by)}</b>${fa.closed_by ? ` · closed by <b>${esc(fa.closed_by)}</b>` : ""}</p>` : ""}
+      ${fa.comment ? `<p class="small muted">${esc(fa.comment)}</p>` : ""}
+      <h3>${["AGREED", "CLOSED"].includes(fa.status) ? "To close" : "To agree"}</h3>${checkList(["AGREED", "CLOSED"].includes(fa.status) ? fa.close_checks : fa.agree_checks)}
+      <div class="row">${fa.can.prepare && fa.status === "NOT_STARTED" ? `<button class="primary" id="fa-prep">Prepare final account</button>` : ""}${fa.can.submit ? `<button class="primary" id="fa-sub" ${fa.agree_checks.every(x => x.ok) ? "" : "disabled title='Checks not met'"}>Submit for agreement</button>` : ""}
+        ${fa.can.agree ? `<button class="primary" id="fa-agree">Agree</button>` : ""}${fa.can.return ? `<button id="fa-ret">Return</button>` : ""}${fa.can.close ? `<button class="primary" id="fa-close" ${fa.close_checks.every(x => x.ok) ? "" : "disabled title='Close checks not met'"}>Close final account</button>` : ""}<span class="spacer"></span><button id="co-trace">Chain of evidence</button></div></div>
+  </div></div>${on(() => bindCloseout(v))}`;
+};
+
+function bindCloseout(v) {
+  const sid = v.subcontract.id, post = (u, json) => api(u, { method: "POST", json });
+  document.querySelectorAll("[data-cosub]").forEach(r => r.onclick = () => { S.cosub = r.dataset.cosub; render(); });
+  $("#pu-new") && ($("#pu-new").onclick = () => {
+    openModal(`<h2>New punch item</h2><div class="form"><label>Category</label><select id="pn-c"><option value="A">A — before completion</option><option value="B">B — before the final certificate</option><option value="C">C — minor</option></select>
+      <label>Description</label><textarea id="pn-d" rows="2"></textarea><label>Location</label><input id="pn-l"><label>Test pack / system</label><input id="pn-s"><label>Target date</label><input id="pn-t" type="date"></div><button class="primary" id="pn-go">Raise</button>`);
+    $("#pn-go").onclick = async () => { try { const p = await post(`/api/v1/subcontracts/${sid}/punch-items`, { category: $("#pn-c").value, description: $("#pn-d").value, location: $("#pn-l").value, system_reference: $("#pn-s").value, target_date: $("#pn-t").value || null }); closeModal(); toast(`${p.number} raised`); render(); } catch (e) {} };
+  });
+  document.querySelectorAll("[data-puclr]").forEach(b => b.onclick = () => {
+    openModal(`<h2>Punch item cleared</h2><div class="form"><label>Evidence</label>${coRevSel("pc-doc")}<label>Comment</label><input id="pc-c"></div><button class="primary" id="pc-go">Submit for verification</button>`);
+    $("#pc-go").onclick = async () => { try { await post(`/api/v1/punch-items/${b.dataset.puclr}/clear`, { evidence_revision_id: $("#pc-doc").value, comment: $("#pc-c").value }); closeModal(); toast("Submitted for verification"); render(); } catch (e) {} };
+  });
+  document.querySelectorAll("[data-puver]").forEach(b => b.onclick = async () => { let comment = ""; if (b.dataset.d === "REJECT") { comment = prompt("What is still outstanding?"); if (!comment) return; }
+    try { await post(`/api/v1/punch-items/${b.dataset.puver}/verify`, { decision: b.dataset.d, comment }); toast(b.dataset.d === "ACCEPT" ? "Punch item verified" : "Returned"); render(); } catch (e) {} });
+  document.querySelectorAll("[data-puvoid]").forEach(b => b.onclick = async () => { const reason = prompt("Reason for voiding (kept in the record)"); if (!reason) return;
+    try { await post(`/api/v1/punch-items/${b.dataset.puvoid}/void`, { reason }); toast("Voided"); render(); } catch (e) {} });
+  $("#do-gen") && ($("#do-gen").onclick = async () => { try { const r = await post(`/api/v1/subcontracts/${sid}/dossier/generate`, {}); toast(`${r.created} records added to the register`); render(); } catch (e) {} });
+  document.querySelectorAll("[data-dosub]").forEach(b => b.onclick = () => {
+    openModal(`<h2>Submit handover record</h2><div class="form"><label>Document</label>${coRevSel("ds-doc")}</div><button class="primary" id="ds-go">Submit for review</button>`);
+    $("#ds-go").onclick = async () => { try { await post(`/api/v1/dossier-items/${b.dataset.dosub}/submit`, { evidence_revision_id: $("#ds-doc").value }); closeModal(); toast("Submitted"); render(); } catch (e) {} };
+  });
+  document.querySelectorAll("[data-dorev]").forEach(b => b.onclick = async () => { let comment = ""; if (b.dataset.d === "REJECT") { comment = prompt("What is wrong with the record?"); if (!comment) return; }
+    try { await post(`/api/v1/dossier-items/${b.dataset.dorev}/review`, { decision: b.dataset.d, comment }); toast(b.dataset.d === "ACCEPT" ? "Accepted" : "Rejected"); render(); } catch (e) {} });
+  document.querySelectorAll("[data-dona]").forEach(b => b.onclick = async () => { const comment = prompt("Why does this record not apply?"); if (!comment) return;
+    try { await post(`/api/v1/dossier-items/${b.dataset.dona}/review`, { decision: "NOT_APPLICABLE", comment }); toast("Marked not applicable"); render(); } catch (e) {} });
+  document.querySelectorAll("[data-cprop]").forEach(b => b.onclick = () => { const k = b.dataset.cprop;
+    openModal(`<h2>Propose ${k.toLowerCase()} certificate</h2><p class="small muted">The gate checks are run again now and when the approver issues it.</p><div class="form"><label>Certificate number</label><input id="cf-n" value="${k === "COMPLETION" ? "TOC" : "FC"}-${esc(v.subcontract.number)}">
+      <label>Effective date</label><input id="cf-d" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Signed certificate</label>${coRevSel("cf-doc")}<label>Remarks</label><input id="cf-r"></div><button class="primary" id="cf-go">Propose</button>`);
+    $("#cf-go").onclick = async () => { try { await post(`/api/v1/subcontracts/${sid}/certificates`, { kind: k, certificate_number: $("#cf-n").value, effective_date: $("#cf-d").value, evidence_revision_id: $("#cf-doc").value, remarks: $("#cf-r").value }); closeModal(); toast("Proposed — awaiting the approver"); render(); } catch (e) {} };
+  });
+  document.querySelectorAll("[data-cdec]").forEach(b => b.onclick = async () => { let comment = ""; if (b.dataset.d === "REJECT") { comment = prompt("Reason for rejecting"); if (!comment) return; }
+    try { const c = await post(`/api/v1/certificates/${b.dataset.cdec}/decide`, { decision: b.dataset.d, comment }); toast(c.status === "ISSUED" ? `${c.number} issued${c.defects_period_ends ? " — defects period ends " + c.defects_period_ends : ""}` : "Rejected"); render(); } catch (e) {} });
+  document.querySelectorAll("[data-rel]").forEach(b => b.onclick = async () => {
+    try { const a = await post(`/api/v1/subcontracts/${sid}/payment-advices`, { retention_release_certificate_id: b.dataset.rel }); toast(`${a.number} prepared: retention release ${inr(a.net_payable)} — submit it from Payments`); S.paySub = sid; render(); } catch (e) {} });
+  const fa = v.final_account;
+  $("#fa-prep") && ($("#fa-prep").onclick = async () => { try { await post(`/api/v1/subcontracts/${sid}/final-account`, {}); toast("Final account prepared"); render(); } catch (e) {} });
+  $("#fa-sub") && ($("#fa-sub").onclick = async () => { try { await post(`/api/v1/final-accounts/${fa.id}/submit`, {}); toast("Submitted for agreement"); render(); } catch (e) {} });
+  $("#fa-ret") && ($("#fa-ret").onclick = async () => { const comment = prompt("What needs to change?"); if (!comment) return; try { await post(`/api/v1/final-accounts/${fa.id}/agree`, { decision: "RETURN", comment }); toast("Returned"); render(); } catch (e) {} });
+  $("#fa-agree") && ($("#fa-agree").onclick = () => {
+    openModal(`<h2>Agree final account</h2><p class="small muted">Attach the subcontractor's signed acceptance (final account / no-claim certificate). The statement is frozen when you agree.</p><div class="form"><label>Signed acceptance</label>${coRevSel("fg-doc")}<label>Comment</label><input id="fg-c"></div><button class="primary" id="fg-go">Agree</button>`);
+    $("#fg-go").onclick = async () => { try { await post(`/api/v1/final-accounts/${fa.id}/agree`, { decision: "AGREE", acceptance_revision_id: $("#fg-doc").value, comment: $("#fg-c").value }); closeModal(); toast("Final account agreed"); render(); } catch (e) {} };
+  });
+  $("#fa-close") && ($("#fa-close").onclick = async () => { if (!confirm("Close the final account? The subcontract will be closed.")) return;
+    try { await post(`/api/v1/final-accounts/${fa.id}/close`, {}); toast(`Final account closed — ${v.subcontract.number} is CLOSED`); render(); } catch (e) {} });
+  $("#co-trace").onclick = async () => { const t = await api(`/api/v1/subcontracts/${sid}/closeout/trace`);
+    openModal(`<h2>Chain of evidence · ${esc(v.subcontract.number)} closeout</h2><div class="chain">${t.edges.map(e => { const f = t.nodes.find(x => x.id === e.from), to = t.nodes.find(x => x.id === e.to);
+      return `<div class="link"><div class="k">${esc(e.type.replaceAll("_", " "))}</div>${esc(f?.type)}: ${esc(f?.label)} → ${esc(to?.type)}: ${esc(to?.label)}</div>`; }).join("") || `<p class="muted">Nothing recorded yet.</p>`}</div>`); };
+}
+
 
 boot();

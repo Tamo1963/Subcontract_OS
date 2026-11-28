@@ -79,7 +79,7 @@ def test_project_scoped_group_gives_project_access(client, world, idp):
     who = sso(client, idp, p["id"], NEWHIRE)              # auto-created, no manual roles at all
     assert who["username"] == "new.engineer" and who["projects"] == {world["project_id"]: ["auditor"]}
     assert [x["project_code"] for x in client.get("/api/v1/projects").json()] == ["P-101"]
-    assert client.get(f"/api/v1/audit-events?project_id={world['project_id']}").status_code == 200   # auditor can
+    assert client.get(f"/api/v1/audit-events?project_id={world['project_id']}&limit=1000").status_code == 200   # auditor can
     assert client.get(f"/api/v1/projects/{world['p202']}").status_code == 403                       # other project no
     members = client.get(f"/api/v1/projects/{world['project_id']}/members").json()
     assert any(m["username"] == "new.engineer" and m["directory_roles"] == ["auditor"] for m in members)

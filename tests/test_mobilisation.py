@@ -56,7 +56,7 @@ def test_WF02_no_closure_without_evidence_except_by_authorised_exception(client,
     out = ok(call(client, "post", MEERA, f"/mobilisation-items/{i['id']}/exception",
                   json={**body, "expires_on": day(7)}))
     assert out["status"] == "WAIVED" and out["exception"]["by"] == MEERA and out["exception"]["expires_on"] == day(7)
-    events = ok(call(client, "get", "dev.audit", f"/audit-events?project_id={world['project_id']}"))
+    events = ok(call(client, "get", "dev.audit", f"/audit-events?project_id={world['project_id']}&limit=1000"))
     assert any(e["action"] == "mobilisation.item_waived" and e["actor"] == MEERA for e in events)
 
 
@@ -139,7 +139,8 @@ def test_lateness_against_need_by_dates(client, world):
     assert call(client, "patch", ROHAN, f"/enablers/{en['EN-001']['id']}",
                 json={"forecast_date": day(1)}).json()["error"]["code"] == "ALREADY_READY"
     dash = ok(call(client, "get", ANITA, f"/projects/{world['project_id']}/dashboard"))["mobilisation"]
-    assert {s["subcontract_number"]: s["gate_passed"] for s in dash["subcontracts"]} == {"SC-101-01": True, "SC-101-03": False}
+    assert {s["subcontract_number"]: s["gate_passed"] for s in dash["subcontracts"]} == {"SC-101-01": True, "SC-101-03": False,
+                                                                                           "SC-101-04": True}
     assert [f["number"] for f in dash["enabler_flags"]][:2] == ["EN-004", "EN-005"]
 
 

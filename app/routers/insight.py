@@ -64,6 +64,7 @@ def dashboard(pid: str, user: User = Depends(current_user), db: Session = Depend
         "mobilisation": _mobilisation_kpis(db, pid, subs),
         "payments": _payment_kpis(db, pid, subs),
         "assurance": _assurance_kpis(db, pid, subs),
+        "closeout": _closeout_kpis(db, subs),
         "overdue_obligations": [o for o in obs if o["overdue"]],
         "upcoming_obligations": upcoming,
     }
@@ -165,3 +166,27 @@ def _assurance_kpis(db, pid, subs):
             "awaiting_investigation": sum(e.status == "REPORTED" and A.needs_investigation(e) for e in ev),
             "actions_open": len(acts), "actions_overdue": sum(a.due_date < t for a in acts),
             "project_kpis": A.kpis(db, [s.id for s in subs], project_id=pid)}
+
+
+def _closeout_kpis(db, subs):
+    """ADR-0012: where each executed subcontract stands on the way to closure."""
+    from app.models import FinalAccount, PunchItem
+    from app.routers.closeout import stage_of
+    from app.services import closeout as C
+    rows = []
+    for s in subs:
+        if s.status not in ("EXECUTED", "ACTIVE", "CLOSED"):
+            continue
+        punches = list(db.scalars(select(PunchItem).where(PunchItem.subcontract_id == s.id)))
+        comp, fin = C.certificate(db, s.id, "COMPLETION", False), C.certificate(db, s.id, "FINAL", False)
+        fa = db.scalar(select(FinalAccount).where(FinalAccount.subcontract_id == s.id))
+        rows.append({"id": s.id, "subcontract_number": s.subcontract_number, "stage": stage_of(s, comp, fin, fa),
+                     "punch_a_open": sum(p.category == "A" and p.status not in C.PUNCH_DONE for p in punches),
+                     "punch_open": sum(p.status not in C.PUNCH_DONE for p in punches),
+                     "defects_period_ends": comp.defects_period_ends if comp and comp.status == "ISSUED" else None,
+                     "retention_balance": str(C.retention_figures(db, s.id)["balance"]),
+                     "final_account": fa.status if fa else "NOT_STARTED"})
+    return {"subcontracts": rows, "certificates_awaiting_issue": sum(
+        1 for s in subs for k in C.CERT_KINDS
+        if (c := C.certificate(db, s.id, k, False)) and c.status == "PROPOSED"),
+        "closed": sum(s.status == "CLOSED" for s in subs)}

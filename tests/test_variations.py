@@ -95,7 +95,7 @@ def test_VAR01_missing_notice_is_flagged_and_never_silently_waived(client, world
     assert out["notice"]["status"] == "MISSING_OVERDUE"                       # the fact stays visible
     assert out["notice"]["risk_decision"]["by"] == VIKRAM and out["notice"]["at_risk"] is False
     ok(to(client, v["id"], "ENTITLEMENT_ASSESSMENT"))
-    events = ok(call(client, "get", "dev.audit", f"/audit-events?project_id={world['project_id']}"))
+    events = ok(call(client, "get", "dev.audit", f"/audit-events?project_id={world['project_id']}&limit=1000"))
     assert any(e["action"] == "variation.notice_risk_decided" and e["actor"] == VIKRAM for e in events)
 
 

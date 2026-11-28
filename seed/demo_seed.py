@@ -186,6 +186,163 @@ def seed_sc3(c, pid, mcid, konkan_id, enablers):
     return sc3
 
 
+CLOSEOUT_REVIEWERS = {"qaqc_manager": "arjun.qaqc", "construction_manager": "rohan.site",
+                      "project_coordinator": "priya.coord", "contracts_manager": "anita.contracts",
+                      "hse_manager": "sana.hse"}
+
+
+def _registered(c, pid, who, file, number, title, sub, doc_type="CORRESPONDENCE", party="SUBCONTRACTOR"):
+    rid = upload(c, who, pid, SAMPLES / file, number, "0", doc_type, title=title, subcontract_id=sub,
+                 source_party=party)["revision_id"]
+    ok(c.post(f"/api/v1/revisions/{rid}/approve", headers={"X-User": "vikram.legal"}, json={}))
+    return rid
+
+
+def _review_dossier(c, sid, rid, plan):
+    """plan: code -> 'accept' | 'submit' | 'na' (codes not listed are left missing)."""
+    H = lambda u: {"X-User": u}   # noqa: E731
+    for it in ok(c.get(f"/api/v1/subcontracts/{sid}/closeout", headers=H("priya.coord")))["dossier"]["items"]:
+        act = plan.get(it["code"], plan.get("*"))
+        if act == "na" and not it["mandatory"]:
+            ok(c.post(f"/api/v1/dossier-items/{it['id']}/review", headers=H("priya.coord"), json={
+                "decision": "NOT_APPLICABLE", "comment": "Not in this subcontract's scope (no equipment supplied)."}))
+            continue
+        if act not in ("accept", "submit"):
+            continue
+        ok(c.post(f"/api/v1/dossier-items/{it['id']}/submit", headers=H("priya.coord"),
+                  json={"evidence_revision_id": rid}))
+        if act == "accept":
+            who = next(CLOSEOUT_REVIEWERS[r] for r in it["reviewer_roles"] if CLOSEOUT_REVIEWERS[r] != "priya.coord")
+            ok(c.post(f"/api/v1/dossier-items/{it['id']}/review", headers=H(who),
+                      json={"decision": "ACCEPT", "comment": "Checked against the handover requirements."}))
+
+
+def seed_closeout_sc1(c, pid, sc):
+    """SC-101-01 is nearing completion: punch walk-down done, handover dossier part-assembled (ADR-0012)."""
+    H = lambda u: {"X-User": u}   # noqa: E731
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    wd = _registered(c, pid, "rohan.site", "WD-SC-101-01-001_Punch_Walkdown.txt", "WD-SC-101-01-001",
+                     "Punch walk-down record, test packs TP-0001 to TP-0012", sc, party="EPC_CONTRACTOR")
+    items = {}
+    for key, cat, desc, loc, ref, tgt in (
+            ("p1", "A", "Missing pipe support PS-114 at line 6-P-1207 (load-bearing)", "Rack PR-2, grid C/4", "TP-0007", 7),
+            ("p2", "A", "Flange bolting not torqued to procedure at spool 6-P-1203-S04", "Rack PR-2", "TP-0003", 5),
+            ("p3", "B", "Permanent line identification tags not fitted", "Rack PR-1", "TP-0001", 21),
+            ("p4", "C", "Touch-up painting at weld joints after repair", "Rack PR-2", "TP-0005", 30)):
+        items[key] = ok(c.post(f"/api/v1/subcontracts/{sc}/punch-items", headers=H("arjun.qaqc"), json={
+            "category": cat, "description": desc, "location": loc, "system_reference": ref, "target_date": day(tgt)}))
+    ok(c.post(f"/api/v1/punch-items/{items['p2']['id']}/clear", headers=H("rohan.site"),
+              json={"evidence_revision_id": wd, "comment": "Re-torqued; torque record attached to the walk-down copy."}))
+    ok(c.post(f"/api/v1/punch-items/{items['p3']['id']}/clear", headers=H("rohan.site"),
+              json={"evidence_revision_id": wd, "comment": "Tags fitted on all PR-1 lines."}))
+    ok(c.post(f"/api/v1/punch-items/{items['p3']['id']}/verify", headers=H("arjun.qaqc"),
+              json={"decision": "ACCEPT", "comment": "Checked on site."}))
+    ok(c.post(f"/api/v1/subcontracts/{sc}/dossier/generate", headers=H("priya.coord")))
+    asb = _registered(c, pid, "priya.coord", "HD-SC-101-01-ASB_As_Built_Index.txt", "HD-SC-101-01-ASB",
+                      "As-built drawing index", sc)
+    tp = _registered(c, pid, "priya.coord", "HD-SC-101-01-TP_Test_Pack_Register.txt", "HD-SC-101-01-TP",
+                     "Test pack register", sc)
+    _review_dossier(c, sc, asb, {"HD-01": "submit", "HD-08": "na", "HD-09": "na"})
+    _review_dossier(c, sc, tp, {"PIP-H1": "accept", "HD-02": "accept"})
+
+
+def seed_sc4(c, pid, mcid, deccan_id, enablers):
+    """SC-101-04 (temporary site facilities): completed, defects period over, final account agreed; the balance
+    of retention is with accounts. Paying it lets the final account (and the subcontract) close (ADR-0012)."""
+    H = lambda u: {"X-User": u}   # noqa: E731
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    sc = ok(c.post("/api/v1/subcontracts", headers={**H("anita.contracts"), "Idempotency-Key": "seed-sc-101-04"}, json={
+        "project_id": pid, "main_contract_id": mcid, "subcontractor_id": deccan_id, "subcontract_number": "SC-101-04",
+        "scope_summary": "Temporary site facilities: perimeter fencing, site office cabins, laydown yard",
+        "discipline": "CIVIL", "currency": "INR", "contract_value": "6000000.00"}))
+    sid = sc["id"]
+    rows = ok(c.post(f"/api/v1/subcontracts/{sid}/flowdown-mappings/generate", headers=H("anita.contracts")))
+    decide_rows(c, rows, {
+        "8.7": ("COMMERCIAL_DEVIATION", "LDs at 0.5%/week capped at 5% (approved deviation).", "Subcontract LDs 0.5%/week, cap 5%."),
+        "17.1": ("PROJECT_SPECIFIC", "Indemnity limited to subcontract scope.", "Special Condition SC-7."),
+        "18.1": ("PROJECT_SPECIFIC", "Insurances sized to subcontract value.", "Special Condition SC-8."),
+        "15.2": ("ADAPTED", "Termination for default with 7-day cure period.", "7-day cure notice."),
+        "20.1": ("ADAPTED", "Arbitration flows down with joinder.", "Arbitration, seat New Delhi, joinder."),
+    })
+    for target, who in (("TECHNICAL_REVIEW", "anita.contracts"), ("COMMERCIAL_REVIEW", "anita.contracts"),
+                        ("LEGAL_REVIEW", "anita.contracts"), ("APPROVAL_PENDING", "vikram.legal"),
+                        ("APPROVED_FOR_EXECUTION", "meera.approver")):
+        ok(c.post(f"/api/v1/subcontracts/{sid}/transitions", headers=H(who), json={"target": target}))
+    signed = upload(c, "anita.contracts", pid, SAMPLES / "SC-101-04-Agreement_signed.txt", "SC-101-04-AGR", "0",
+                    "SUBCONTRACT", title="Subcontract Agreement (signed)", subcontract_id=sid, source_party="EPC_CONTRACTOR")
+    ok(c.post(f"/api/v1/revisions/{signed['revision_id']}/approve", headers=H("vikram.legal"), json={}))
+    ok(c.post(f"/api/v1/subcontracts/{sid}/transitions", headers=H("anita.contracts"), json={"target": "EXECUTED"}))
+    mobilise(c, pid, sid, "MOB-SC-101-04", enablers, complete=True)
+    ok(c.post(f"/api/v1/subcontracts/{sid}/transitions", headers=H("anita.contracts"), json={"target": "ACTIVE"}))
+
+    ok(c.put(f"/api/v1/subcontracts/{sid}/payment-terms", headers=H("kabir.commercial"), json={
+        "retention_percent": "5", "advance_amount": "0", "gst_percent": "18", "tds_percent": "2",
+        "payment_due_days": 30, "retention_release_on_completion_percent": "50", "defects_liability_months": 3,
+        "source_reference": "SC-101-04 cl. 12 (Payment, Retention) and Schedule 2"}))
+
+    def advise(key, **body):
+        a = ok(c.post(f"/api/v1/subcontracts/{sid}/payment-advices",
+                      headers={**H("kabir.commercial"), "Idempotency-Key": key}, json=body))
+        ok(c.post(f"/api/v1/payment-advices/{a['id']}/decision", headers=H("kabir.commercial"), json={"action": "SUBMIT"}))
+        return ok(c.post(f"/api/v1/payment-advices/{a['id']}/decision", headers=H("meera.approver"),
+                         json={"action": "APPROVE", "comment": "Checked against MB, terms and certificate."}))
+
+    def pay(a, file, ref):
+        with open(SAMPLES / file, "rb") as fh:
+            ok(c.post(f"/api/v1/payment-advices/{a['id']}/payments", headers=H("lata.accounts"),
+                      files={"receipt": (file, fh.read(), "text/plain")},
+                      data={"paid_on": day(0), "amount": a["net_payable"], "mode": "RTGS", "payment_reference": ref}))
+
+    mb = _registered(c, pid, "kabir.commercial", "MB-SC-101-04-001_Measurement.txt", "MB-SC-101-04-001",
+                     "Measurement sheet MB-SC-101-04-001 (final)", sid)
+    m = ok(c.post(f"/api/v1/subcontracts/{sid}/measurements", headers=H("kabir.commercial"), json={
+        "period_from": day(-150), "period_to": day(-110), "evidence_revision_id": mb, "lines": [
+            {"boq_ref": "1.01", "description": "Perimeter chain-link fencing with posts", "unit": "m", "quantity": "1200", "rate": "1850.00"},
+            {"boq_ref": "2.01", "description": "Site office cabins, supplied and installed", "unit": "nos", "quantity": "8", "rate": "285000.00"},
+            {"boq_ref": "3.01", "description": "Laydown yard, graded and gravelled", "unit": "LS", "quantity": "1", "rate": "1500000.00"}]}))
+    ok(c.post(f"/api/v1/measurements/{m['id']}/verify", headers=H("rohan.site"),
+              json={"decision": "VERIFY", "comment": "Final joint measurement."}))
+    pa1 = advise("seed-sc4-pa-001", measurement_ids=[m["id"]], period_from=day(-150), period_to=day(-110))
+    pay(pa1, "BANK-ADV-UTR004_Receipt.txt", "HDFCR52026080900771")
+
+    wd = _registered(c, pid, "rohan.site", "WD-SC-101-04-001_Punch_Walkdown.txt", "WD-SC-101-04-001",
+                     "Punch walk-down and close-out record", sid, party="EPC_CONTRACTOR")
+    for cat, desc in (("A", "Fence gate G2 latch and padlock hasp missing"), ("B", "Cabin 4 door closer defective"),
+                      ("C", "Touch-up painting of fence posts at the north boundary")):
+        p = ok(c.post(f"/api/v1/subcontracts/{sid}/punch-items", headers=H("arjun.qaqc"), json={
+            "category": cat, "description": desc, "location": "Site perimeter / office area"}))
+        ok(c.post(f"/api/v1/punch-items/{p['id']}/clear", headers=H("rohan.site"), json={"evidence_revision_id": wd}))
+        ok(c.post(f"/api/v1/punch-items/{p['id']}/verify", headers=H("arjun.qaqc"), json={"decision": "ACCEPT"}))
+    ok(c.post(f"/api/v1/subcontracts/{sid}/dossier/generate", headers=H("priya.coord")))
+    hd = _registered(c, pid, "priya.coord", "HD-SC-101-04_Handover_Dossier.txt", "HD-SC-101-04",
+                     "Handover dossier", sid)
+    _review_dossier(c, sid, hd, {"*": "accept", "HD-08": "na", "HD-09": "na"})
+
+    toc = _registered(c, pid, "anita.contracts", "TOC-SC-101-04_Completion_Certificate.txt", "TOC-SC-101-04",
+                      "Completion certificate (signed)", sid, party="EPC_CONTRACTOR")
+    comp = ok(c.post(f"/api/v1/subcontracts/{sid}/certificates", headers=H("anita.contracts"), json={
+        "kind": "COMPLETION", "certificate_number": "TOC-SC-101-04", "effective_date": day(-105),
+        "evidence_revision_id": toc}))
+    ok(c.post(f"/api/v1/certificates/{comp['id']}/decide", headers=H("meera.approver"),
+              json={"decision": "ISSUE", "comment": "Gate checks met; walk-down closed."}))
+    pa2 = advise("seed-sc4-pa-002", retention_release_certificate_id=comp["id"])
+    pay(pa2, "BANK-ADV-UTR005_Receipt.txt", "HDFCN52026090200812")
+    fc = _registered(c, pid, "anita.contracts", "FC-SC-101-04_Final_Certificate.txt", "FC-SC-101-04",
+                     "Final certificate (signed)", sid, party="EPC_CONTRACTOR")
+    fin = ok(c.post(f"/api/v1/subcontracts/{sid}/certificates", headers=H("anita.contracts"), json={
+        "kind": "FINAL", "certificate_number": "FC-SC-101-04", "effective_date": day(-5), "evidence_revision_id": fc}))
+    ok(c.post(f"/api/v1/certificates/{fin['id']}/decide", headers=H("meera.approver"),
+              json={"decision": "ISSUE", "comment": "Defects period expired; no defects outstanding."}))
+    advise("seed-sc4-pa-003", retention_release_certificate_id=fin["id"])         # with accounts
+    fa = ok(c.post(f"/api/v1/subcontracts/{sid}/final-account", headers=H("kabir.commercial")))
+    ok(c.post(f"/api/v1/final-accounts/{fa['id']}/submit", headers=H("kabir.commercial")))
+    acc = _registered(c, pid, "kabir.commercial", "FA-SC-101-04_Final_Account_Acceptance.txt", "FA-SC-101-04",
+                      "Final account acceptance and no-claim certificate (signed)", sid)
+    ok(c.post(f"/api/v1/final-accounts/{fa['id']}/agree", headers=H("meera.approver"), json={
+        "decision": "AGREE", "acceptance_revision_id": acc, "comment": "Agreed with the subcontractor."}))
+    return sc
+
+
 def run(c):
     H = lambda u: {"X-User": u}   # noqa: E731
     # Registry ---------------------------------------------------------------
@@ -301,6 +458,8 @@ def run(c):
     sc3 = seed_sc3(c, pid, mcid, konkan["id"], enablers)
     seed_payments(c, pid, sc1["id"])
     seed_assurance(c, pid, sc1["id"], sc3["id"])
+    seed_closeout_sc1(c, pid, sc1["id"])
+    sc4 = seed_sc4(c, pid, mcid, deccan["id"], enablers)
 
     # Subcontract SC-101-02 (civil): stuck at the release gate --------------
     sc2 = ok(c.post("/api/v1/subcontracts", headers=H("anita.contracts"), json={
@@ -315,7 +474,7 @@ def run(c):
     for target in ("TECHNICAL_REVIEW", "COMMERCIAL_REVIEW", "LEGAL_REVIEW", "APPROVAL_PENDING"):
         ok(c.post(f"/api/v1/subcontracts/{sc2['id']}/transitions", headers=H("anita.contracts"), json={"target": target}))
     return {"project_id": pid, "main_contract_id": mcid, "sc1": sc1["id"], "sc2": sc2["id"], "sc3": sc3["id"],
-            "enablers": enablers, "p202": p202["id"],
+            "sc4": sc4["id"], "enablers": enablers, "p202": p202["id"],
             "shakti": shakti["id"]}
 
 

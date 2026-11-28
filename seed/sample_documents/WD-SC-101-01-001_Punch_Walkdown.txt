@@ -1,0 +1,5 @@
+Punch walk-down record WD-SC-101-01-001 (fictional)
+
+Joint walk-down of test packs TP-0001 to TP-0012, Unit 100 pipe rack PR-1/PR-2.
+Attendees: EPC construction, EPC QA/QC, Shakti Piping Works site manager.
+Items recorded on the punch list with category A/B/C; photographs attached to the site copy.

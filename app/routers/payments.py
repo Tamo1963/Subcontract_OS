@@ -82,6 +82,8 @@ class TermsIn(BaseModel):
     gst_percent: str = "0"
     tds_percent: str = "0"
     payment_due_days: int = Field(default=30, ge=0, le=365)
+    retention_release_on_completion_percent: str = "50"
+    defects_liability_months: int = Field(default=12, ge=0, le=120)
     source_reference: str = Field(min_length=3)
     reason: str = ""
 
@@ -92,7 +94,8 @@ def set_terms(sid: str, body: TermsIn, user: User = Depends(current_user), db: S
     reason; advices already prepared keep the terms they were calculated with."""
     sub = load_subcontract(db, user, sid, "payment.terms")
     vals = {}
-    for k in ("retention_percent", "advance_recovery_percent", "gst_percent", "tds_percent", "retention_cap_percent"):
+    for k in ("retention_percent", "advance_recovery_percent", "gst_percent", "tds_percent", "retention_cap_percent",
+              "retention_release_on_completion_percent"):
         v = getattr(body, k)
         if v is None:
             vals[k] = None
@@ -117,6 +120,7 @@ def set_terms(sid: str, body: TermsIn, user: User = Depends(current_user), db: S
     for k, v in vals.items():
         setattr(t, k, v if v is not None else (None if k == "retention_cap_percent" else Decimal(0)))
     t.advance_amount, t.payment_due_days, t.source_reference = adv, body.payment_due_days, body.source_reference
+    t.defects_liability_months = body.defects_liability_months
     t.version, t.set_by, t.set_at = (t.version or 0) + 1, user.id, now()
     db.flush()
     audit.record(db, user.id, "payment.terms_set", "Subcontract", sid, project_id=sub.project_id, before=before,
@@ -299,6 +303,7 @@ class AdviceIn(BaseModel):
     variation_ids: list[str] = []
     advance_amount: str = "0"
     deductions: list[DeductionIn] = []
+    retention_release_certificate_id: str | None = None      # ADR-0012: release against an issued certificate
 
 
 @router.post("/subcontracts/{sid}/payment-advices", status_code=201)
@@ -360,6 +365,15 @@ def create_advice(sid: str, body: AdviceIn, user: User = Depends(current_user), 
         n += 1
         lines.append(PaymentAdviceLine(line_no=n, source_type="ADVANCE", amount=advance,
                                        description=f"Advance payment ({terms.source_reference})"))
+    release = P.ZERO
+    if body.retention_release_certificate_id:
+        from app.services import closeout as C
+        cert, release = C.retention_release_due(db, sub, body.retention_release_certificate_id)
+        n += 1
+        lines.append(PaymentAdviceLine(line_no=n, source_type="RETENTION_RELEASE", source_id=cert.id, amount=release,
+                                       evidence_revision_id=cert.evidence_revision_id,
+                                       description=f"Retention release against {cert.certificate_number} "
+                                                   f"({cert.kind.lower()} certificate)"))
     ded = []
     for d in body.deductions:
         amt = P.q(P.dec(d.amount, "deduction"))
@@ -374,10 +388,12 @@ def create_advice(sid: str, body: AdviceIn, user: User = Depends(current_user), 
         lines.append(PaymentAdviceLine(line_no=n, source_type="DEDUCTION", amount=amt,
                                        evidence_revision_id=d.evidence_revision_id,
                                        description=f"{d.kind.replace('_', ' ').title()}: {d.description}"))
-    if not any(l.source_type in ("MEASUREMENT", "VARIATION", "ADVANCE") for l in lines):
-        P.err(422, "NOTHING_TO_PAY", "Include verified measurements, incorporated variations or an advance")
+    if not any(l.source_type in ("MEASUREMENT", "VARIATION", "ADVANCE", "RETENTION_RELEASE") for l in lines):
+        P.err(422, "NOTHING_TO_PAY", "Include verified measurements, incorporated variations, an advance or a "
+              "retention release")
     snap = P.terms_snapshot(terms)
-    c = P.compute([l.amount for l in lines if l.source_type in ("MEASUREMENT", "VARIATION")], advance, ded, snap, td)
+    c = P.compute([l.amount for l in lines if l.source_type in ("MEASUREMENT", "VARIATION")], advance, ded, snap, td,
+                  release=release)
     if c["net_payable"] < 0:
         P.err(422, "NEGATIVE_NET", f"Deductions exceed the amount payable (net {c['net_payable']})")
     count = len(list(db.scalars(select(PaymentAdvice.id).where(PaymentAdvice.subcontract_id == sid))))

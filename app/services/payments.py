@@ -6,7 +6,8 @@ accounts; accounts pays outside the system and uploads the payment receipt.
 
 Calculation (all fixed-point decimals, rounded half-up to the paisa at every step; rates from PaymentTerms):
     work value       = measured lines + incorporated variation lines (omissions are negative)
-    gross            = work value + advance paid with this advice
+    gross            = work value + advance paid with this advice + retention released with this advice
+                       (a release is money already earned and taxed: no retention, GST or TDS on it)
     retention        = work value x retention %, limited so retention held never exceeds the cap
                        (cap % x current subcontract value)
     advance recovery = work value x recovery %, never more than the advance still outstanding
@@ -52,7 +53,9 @@ def terms_snapshot(t: PaymentTerms) -> dict:
             None if t.retention_cap_percent is None else str(t.retention_cap_percent),
             "advance_amount": str(t.advance_amount), "advance_recovery_percent": str(t.advance_recovery_percent),
             "gst_percent": str(t.gst_percent), "tds_percent": str(t.tds_percent),
-            "payment_due_days": t.payment_due_days, "source_reference": t.source_reference, "version": t.version}
+            "payment_due_days": t.payment_due_days, "source_reference": t.source_reference, "version": t.version,
+            "retention_release_on_completion_percent": str(t.retention_release_on_completion_percent),
+            "defects_liability_months": t.defects_liability_months}
 
 
 def to_date(db: Session, sub: Subcontract, exclude_id: str | None = None) -> dict:
@@ -67,12 +70,14 @@ def to_date(db: Session, sub: Subcontract, exclude_id: str | None = None) -> dic
             "advices_counted": [a.advice_number for a in advs]}
 
 
-def compute(work_lines: list[Decimal], advance: Decimal, deductions: list[Decimal], terms: dict, td: dict) -> dict:
+def compute(work_lines: list[Decimal], advance: Decimal, deductions: list[Decimal], terms: dict, td: dict,
+            release: Decimal = ZERO) -> dict:
     pct = lambda k: Decimal(terms[k] or "0") / 100  # noqa: E731
     shown = lambda k: f"{Decimal(terms[k] or '0').normalize():f}"  # noqa: E731
     work = q(sum(work_lines, ZERO))
     advance = q(advance)
-    gross = q(work + advance)
+    release = q(release)
+    gross = q(work + advance + release)
     retention = q(max(work, ZERO) * pct("retention_percent"))
     cap_note = "no cap"
     if terms.get("retention_cap_percent") is not None:
@@ -90,7 +95,10 @@ def compute(work_lines: list[Decimal], advance: Decimal, deductions: list[Decima
     steps = [
         {"label": "Work value (measured + variations)", "formula": " + ".join(str(q(x)) for x in work_lines) or "0", "amount": str(work)},
         {"label": "Advance paid with this advice", "formula": "per payment terms", "amount": str(advance)},
-        {"label": "Gross", "formula": "work value + advance", "amount": str(gross)},
+        *([{"label": "Retention released with this advice", "formula": "against the issued closeout certificate",
+            "amount": str(release)}] if release else []),
+        {"label": "Gross", "formula": "work value + advance" + (" + retention released" if release else ""),
+         "amount": str(gross)},
         {"label": "Retention", "formula": f"{work} x {shown('retention_percent')}% ({cap_note})", "amount": str(-retention)},
         {"label": "Advance recovery", "formula": f"{work} x {shown('advance_recovery_percent')}%, max outstanding {q(max(outstanding, ZERO))}", "amount": str(-recovery)},
         {"label": "GST", "formula": f"{work} x {shown('gst_percent')}%", "amount": str(gst)},
@@ -98,7 +106,7 @@ def compute(work_lines: list[Decimal], advance: Decimal, deductions: list[Decima
         {"label": "Other deductions", "formula": " + ".join(str(q(x)) for x in deductions) or "none", "amount": str(-other)},
         {"label": "Net payable", "formula": "gross + GST - retention - recovery - TDS - deductions", "amount": str(net)},
     ]
-    return {"work_value": work, "advance_amount": advance, "gross_amount": gross, "retention_amount": retention,
+    return {"work_value": work, "advance_amount": advance, "retention_released": release, "gross_amount": gross, "retention_amount": retention,
             "advance_recovery": recovery, "gst_amount": gst, "tds_amount": tds, "other_deductions": other,
             "net_payable": net, "steps": steps, "terms": terms, "to_date": td}
 
@@ -109,7 +117,8 @@ def recompute(advice: PaymentAdvice) -> dict:
     work = [l.amount for l in live if l.source_type in ("MEASUREMENT", "VARIATION")]
     adv = sum((l.amount for l in live if l.source_type == "ADVANCE"), ZERO)
     ded = [l.amount for l in live if l.source_type == "DEDUCTION"]
-    return compute(work, adv, ded, advice.terms_snapshot, advice.calculation["to_date"])
+    rel = sum((l.amount for l in live if l.source_type == "RETENTION_RELEASE"), ZERO)
+    return compute(work, adv, ded, advice.terms_snapshot, advice.calculation["to_date"], release=rel)
 
 
 def apply(advice: PaymentAdvice, c: dict) -> None:
@@ -141,6 +150,9 @@ def position(db: Session, sub: Subcontract) -> dict:
             "advance_paid": s(sum((a.advance_amount for a in ok), ZERO)),
             "advance_recovered": s(sum((a.advance_recovery for a in ok), ZERO)),
             "retention_held": s(sum((a.retention_amount for a in ok), ZERO)),
+            "retention_released": s(retention_released(db, sub.id, APPROVED_STATES)),
+            "retention_balance": s(sum((a.retention_amount for a in ok), ZERO)
+                                   - retention_released(db, sub.id, APPROVED_STATES)),
             "net_approved": s(sum((a.net_payable for a in ok), ZERO)),
             "paid": s(sum((a.paid_amount for a in ok), ZERO)),
             "with_accounts": s(sum((a.net_payable - a.paid_amount for a in ok), ZERO)),
@@ -152,3 +164,11 @@ def position(db: Session, sub: Subcontract) -> dict:
 def measurement_lines_unadvised(db: Session, m: Measurement) -> list[MeasurementLine]:
     taken = advised_sources(db, m.subcontract_id, "MEASUREMENT")
     return [l for l in m.lines if l.id not in taken]
+
+
+def retention_released(db: Session, sub_id: str, states=LIVE) -> Decimal:
+    return sum((l.amount for l in db.scalars(
+        select(PaymentAdviceLine).join(PaymentAdvice).where(PaymentAdvice.subcontract_id == sub_id,
+                                                            PaymentAdvice.status.in_(states),
+                                                            PaymentAdviceLine.source_type == "RETENTION_RELEASE",
+                                                            PaymentAdviceLine.active.is_(True)))), ZERO)
