@@ -155,15 +155,19 @@ See [docs/acceptance-traceability.md](docs/acceptance-traceability.md).
 ```
 app/
   models.py            authoritative relational model (logical schemas as table prefixes)
-  security.py          roles, project scope, classification
+  security.py          roles, project scope, classification, permissions
   audit.py             append-only ledger, idempotency
-  services/            ingestion · flowdown · lifecycle · knowledge
+  services/            ingestion · flowdown · lifecycle · knowledge · variations · mobilisation · payments ·
+                       assurance (quality and HSE) · closeout · performance
   llm/                 provider catalogue · gateway (5 protocols) · key encryption
-  routers/             registry · contracts · documents · obligations · insight
+  idp/                 sign-in providers and directory-group role mapping
+  routers/             one per module (registry, contracts, documents, obligations, variations, mobilisation,
+                       payments, assurance, closeout, performance, insight, llm, sso, mfa)
   web/                 internal workspace (vanilla JS, no build)
-seed/                  sample document generator and API-driven demo loader
-tests/                 acceptance tests
-docs/                  blueprint, ADRs, traceability
+migrations/            Alembic 0001–0010
+seed/                  sample document generator, API-driven demo loader, demo walkthrough passwords
+tests/                 acceptance tests (pytest); tests/e2e/ browser walkthrough (see its README)
+docs/                  ADRs 0001–0013, acceptance traceability, test-run records, screenshots
 ```
 
 ## Next steps (roadmap)

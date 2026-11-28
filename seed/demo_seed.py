@@ -379,7 +379,7 @@ def seed_performance(c, pid, sc1, sc3, sc4):
     ok(c.post(f"/api/v1/scorecards/{s4['id']}/review", headers=H("meera.approver"), json={
         "recommendation": {"A": "PREFERRED", "B": "ACCEPTABLE"}.get(s4["rating"], "CONDITIONAL"),
         "commentary": "Temporary facilities delivered, inspected first time and handed over with a complete dossier. "
-                      "Small scope: schedule and commercial dimensions have too few records to score, as shown.",
+                      "Small scope: the commercial dimension has too few records to score, as shown.",
         "context_notes": {"HSE": "No recordable injuries over about 64,000 man-hours."}}))
 
 

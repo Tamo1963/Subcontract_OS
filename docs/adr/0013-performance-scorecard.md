@@ -42,10 +42,12 @@ Layer 1 (enterprise registry) needs performance across projects for future pre-q
 
 ## Consequences
 - Migration 0010 adds `performance_scorecards`.
-- Demo: SC-101-01 a month ago (HSE only → no rating, reviewed as baseline) and today (47.4, D, awaiting review);
+- Demo: SC-101-01 a month ago (HSE only → no rating, reviewed as baseline) and today (60.6, C, awaiting review);
   SC-101-03 no rating (mobilising); SC-101-04 100, A, reviewed PREFERRED.
-- The scores are only as good as the records: the demo has no mobilisation due dates, so that metric shows "not
-  enough data" rather than a guess.
+- On-time metrics (obligations, mobilisation, corrective actions, punch) count an item once it is due **or** already
+  done by the period end, so work finished early earns credit at once. (First version counted only items whose due
+  date had passed; found in the closing review, fixed, covered by `test_PF01_*`.)
+- The scores are only as good as the records: a metric with too few records shows "not enough data", not a guess.
 - Not yet included: scorecards on a schedule (month end), sector benchmarks across many projects, a subcontractor
   response/challenge workflow (internal users only in Release 1).
 

@@ -129,22 +129,27 @@ def raw_metrics(db: Session, sub: Subcontract, asof: str) -> tuple[dict, dict]:
                      "value": value}
 
     # Schedule
-    obls = [o for o in db.scalars(select(Obligation).where(Obligation.subcontract_id == sid,
+    # An item counts once it is due OR already done by the period end: finishing early earns credit at once.
+    cand = [o for o in db.scalars(select(Obligation).where(Obligation.subcontract_id == sid,
                                                            Obligation.responsible_party == "SUBCONTRACTOR"))
-            if o.due_at and o.due_at <= asof]
+            if o.due_at]
     ev = {}
-    for e in db.scalars(select(EvidenceLink).where(EvidenceLink.obligation_id.in_([o.id for o in obls] or [""]))):
+    for e in db.scalars(select(EvidenceLink).where(EvidenceLink.obligation_id.in_([o.id for o in cand] or [""]))):
         ev.setdefault(e.obligation_id, []).append(e)
+    done_by = lambda o: any(e.review_status == "ACCEPTED" and _d(e.submitted_at) <= asof  # noqa: E731
+                            for e in ev.get(o.id, []))
+    obls = [o for o in cand if o.due_at <= asof or done_by(o)]
     met = [o for o in obls if any(e.review_status == "ACCEPTED" and _d(e.submitted_at) <= o.due_at
                                   for e in ev.get(o.id, []))]
     put("OBLIGATIONS_ON_TIME", len(met), len(obls), [o.obligation_number for o in obls if o not in met],
-        "obligations not yet due; EPC-side obligations and internal controls")
+        "obligations not yet due and not yet met; EPC-side obligations and internal controls")
     mob = [m for m in db.scalars(select(MobilisationItem).where(MobilisationItem.subcontract_id == sid,
                                                                 MobilisationItem.responsible_party == "SUBCONTRACTOR"))
-           if m.due_date and m.due_date <= asof and m.status != "WAIVED"]
+           if m.due_date and m.status != "WAIVED"
+           and (m.due_date <= asof or (m.status == "VERIFIED" and m.verified_at and _d(m.verified_at) <= asof))]
     ok = [m for m in mob if m.status == "VERIFIED" and _d(m.submitted_at) <= m.due_date]
     put("MOBILISATION_ON_TIME", len(ok), len(mob), [m.item_code for m in mob if m not in ok],
-        "items not yet due, EPC items and items waived under an approved exception")
+        "items not yet due and still open, EPC items and items waived under an approved exception")
     # Quality
     irs = [i for i in db.scalars(select(InspectionRequest).where(InspectionRequest.subcontract_id == sid))
            if i.attempt == 1 and i.inspected_on and i.inspected_on <= asof
@@ -176,10 +181,10 @@ def raw_metrics(db: Session, sub: Subcontract, asof: str) -> tuple[dict, dict]:
         value=_r(len(lti) * 1000000 / hours, "0.01") if hours else None)
     acts = [a for a in db.scalars(select(CorrectiveAction).where(CorrectiveAction.subcontract_id == sid,
                                                                  CorrectiveAction.owner_party == "SUBCONTRACTOR"))
-            if a.due_date <= asof]
+            if a.due_date <= asof or (a.status == "VERIFIED" and a.verified_on and a.verified_on <= asof)]
     on = [a for a in acts if a.status == "VERIFIED" and a.done_on and a.done_on <= a.due_date]
     put("ACTIONS_ON_TIME", len(on), len(acts), [a.action_number for a in acts if a not in on],
-        "actions not yet due; EPC-owned actions")
+        "actions not yet due and still open; EPC-owned actions")
     # Commercial
     ms = [m for m in db.scalars(select(Measurement).where(Measurement.subcontract_id == sid))
           if m.status in ("VERIFIED", "RETURNED") and m.verified_at and _d(m.verified_at) <= asof]
@@ -206,10 +211,10 @@ def raw_metrics(db: Session, sub: Subcontract, asof: str) -> tuple[dict, dict]:
         [d.item_code for d in acc if d.id in rej], "records marked not applicable; records not yet accepted")
     # Closeout
     pun = [p for p in db.scalars(select(PunchItem).where(PunchItem.subcontract_id == sid)) if p.status != "VOID"]
-    due = [p for p in pun if p.target_date and p.target_date <= asof]
+    due = [p for p in pun if p.target_date and (p.target_date <= asof or (p.cleared_on and p.cleared_on <= asof))]
     clr = [p for p in due if p.cleared_on and p.cleared_on <= p.target_date]
     put("PUNCH_ON_TIME", len(clr), len(due), [p.punch_number for p in due if p not in clr],
-        "items without a target date or not yet due; voided items")
+        "items without a target date; items not yet due and still open; voided items")
     ret = _rejected_ids(db, "punch.returned", "PunchItem", [p.id for p in pun], asof)
     ver = [p for p in pun if p.status == "VERIFIED" and p.verified_on and p.verified_on <= asof]
     put("PUNCH_FIRST_TIME", sum(p.id not in ret for p in ver), len(ver), [p.punch_number for p in ver if p.id in ret],

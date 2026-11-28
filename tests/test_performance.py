@@ -45,9 +45,11 @@ def test_PF01_metrics_state_formula_sample_records_and_exclusions(client, world)
     # near misses / observations are context only: never a metric, so reporting more cannot lower a score
     assert not any("near miss" in x["title"].lower() for x in sc["metrics"])
     assert "near_misses" in sc["context"]["hse_context"] and "near misses reported" in sc["model"]["not_scored"]
-    assert sc["rating"] == "D" and sc["coverage_percent"] == 60.0
+    assert sc["rating"] == "C" and sc["coverage_percent"] == 80.0
     d = {x["code"]: x for x in sc["dimensions"]}
-    assert d["SCHEDULE"]["score"] is None and d["QUALITY"]["metrics_scored"] == 2
+    assert d["SCHEDULE"]["metrics_scored"] == 1 and d["QUALITY"]["metrics_scored"] == 2
+    # work finished before its due date counts at once (mobilisation items closed early earn credit)
+    assert m["MOBILISATION_ON_TIME"]["denominator"] == 11 and m["MOBILISATION_ON_TIME"]["score"] == 100
 
 
 def test_PF01_score_function_and_rating_bands():
@@ -90,7 +92,7 @@ def test_PF02_scorecard_as_of_a_past_date_ignores_later_records(client, world):
 # ---------------------------------------------------------------- PF-03 thin data is not rated
 def test_PF03_insufficient_data_gives_no_rating_or_headline(client, world):
     sc = card(client, world["sc3"])
-    assert sc["rating"] == "INSUFFICIENT_DATA" and sc["overall_score"] is None and sc["coverage_percent"] == 0
+    assert sc["rating"] == "INSUFFICIENT_DATA" and sc["overall_score"] is None and sc["coverage_percent"] == 20.0
     tr = next(x for x in sc["metrics"] if x["code"] == "TRIR")
     assert not tr["scored"] and "man-hours 6,000, minimum 50,000" in tr["note"]
 
@@ -106,11 +108,11 @@ def test_PF04_review_is_independent_justified_and_never_changes_the_score(client
     assert code(call(client, "post", MEERA, f"/scorecards/{sc['id']}/review", json={
         "recommendation": "CONDITIONAL", "commentary": "x" * 70, "context_notes": {"MOOD": "x"}})) == "UNKNOWN_DIMENSION"
     r = ok(call(client, "post", MEERA, f"/scorecards/{sc['id']}/review", json={
-        "recommendation": "CONDITIONAL",
-        "commentary": "Measured D, but the TRIR rests on one case and NCR-001 repair is complete; award again only "
-                      "with a quality surveillance plan and notice training.",
+        "recommendation": "ACCEPTABLE",
+        "commentary": "Measured C, but the TRIR rests on one case and the NCR-001 repair is complete; acceptable "
+                      "for the next package with a quality surveillance plan and notice training.",
         "context_notes": {"HSE": "Single medical-treatment case over 1.3 lakh man-hours."}}))
-    assert r["status"] == "REVIEWED" and r["rating"] == "D" and r["overall_score"] == sc["overall_score"]
+    assert r["status"] == "REVIEWED" and r["rating"] == "C" and r["overall_score"] == sc["overall_score"]
     assert code(call(client, "post", PRIYA, f"/subcontracts/{world['sc1']}/scorecards", json={})) == "ALREADY_REVIEWED"
     ev = ok(call(client, "get", "dev.audit", f"/audit-events?project_id={world['project_id']}&limit=1000"))
     rows = ev["events"] if isinstance(ev, dict) else ev
