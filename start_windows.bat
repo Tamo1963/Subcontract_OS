@@ -13,7 +13,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set PY=.venv\Scripts\python.exe
-"%PY%" -c "import fastapi, uvicorn, sqlalchemy, docx, openpyxl, pypdf, reportlab, cryptography" 2>nul
+"%PY%" -c "import fastapi, uvicorn, sqlalchemy, docx, openpyxl, pypdf, reportlab, cryptography, multipart, httpx, psycopg, alembic, jwt, segno, pydantic" 2>nul
 if errorlevel 1 (
   echo [2/4] Installing dependencies into .venv ...
   "%PY%" -m pip install --upgrade pip
